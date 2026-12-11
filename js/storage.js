@@ -389,11 +389,18 @@
     if (!b) return;
     const text = await busy(() => b.read(it.id));
     if (text == null) return;
-    App.loadText(text);
-    setCurrent({ store: b.id, id: it.id, name: it.name });
-    ui.name.value = it.name;
+    const kind = App.loadText(text);
+    if (kind === 'request') {
+      setCurrent({ store: b.id, id: it.id, name: it.name });
+      ui.name.value = it.name;
+    } else {
+      // a plain input file: never let "Save" overwrite it with a saved request
+      setCurrent(null);
+      ui.name.value = it.name + ' request';
+      if (b === Local) App.setSourceFile(it.id);
+    }
     renderList();
-    App.toast(`Opened “${it.name}”`);
+    App.toast(kind === 'request' ? `Opened “${it.name}”` : `Loaded “${it.id}” — parsed result can be saved to the folder`);
     if (window.matchMedia('(max-width: 860px)').matches) closeDrawer();
   }
 
@@ -419,6 +426,23 @@
     App.toast(`Deleted “${it.name}”`);
     refresh();
   }
+
+  /* ---- save the parsed result next to its input file ---- */
+  $('#saveResultBtn').addEventListener('click', async () => {
+    const r = App.getResult();
+    if (!r || !r.source) return;
+    if (!Local.ready()) {
+      if (Local.dir) { await busy(() => Local.reconnect()); }
+      if (!Local.ready()) { App.toast('Allow access to the folder in Storage first'); return; }
+    }
+    const base = r.source.replace(/\.[^.]+$/, '');
+    const name = `${base}.${r.filtered ? 'filtered' : 'parsed'}`;
+    if (await Local.exists(name) && !confirm(`"${fileName(name)}" already exists in ${Local.dir.name}. Replace it?`)) return;
+    const id = await busy(() => Local.write(null, name, JSON.stringify(r.value, null, 2)));
+    if (!id) return;
+    App.toast(`Saved result as “${id}” in ${Local.dir.name}`);
+    if (ui.drawer.classList.contains('open') && prefs.store === 'local') refresh();
+  });
 
   /* ---- local folder ---- */
   ui.localChoose.addEventListener('click', async () => {

@@ -168,7 +168,7 @@
       toast('Escaped as a JSON string');
     },
     sample() { setEditorText(SAMPLE); },
-    clear() { setEditorText(''); },
+    clear() { state.sourceFile = null; setEditorText(''); },
   };
 
   /* ================= key/value editors (params, headers) ================= */
@@ -359,6 +359,7 @@
 
   /* ================= API request ================= */
   async function sendRequest() {
+    state.sourceFile = null; // an API response is not the folder file's result
     let url;
     try { url = buildUrl(); new URL(url); } catch (e) { toast('That URL is not valid'); return; }
     const method = el.method.value;
@@ -427,10 +428,21 @@
   }
 
   /* ================= result views ================= */
+  /* input file opened from the chosen folder: offer to save the parsed result next to it */
+  function updateSaveResultBtn() {
+    const b = $('#saveResultBtn');
+    const show = !!(state.sourceFile && state.hasData);
+    b.classList.toggle('hidden', !show);
+    if (show) {
+      const base = state.sourceFile.replace(/\.[^.]+$/, '');
+      b.title = `Save the ${state.filtered ? 'filtered' : 'parsed'} result as “${base}.${state.filtered ? 'filtered' : 'parsed'}.json” in the folder`;
+    }
+  }
   function clearData() {
     state.data = undefined; state.view = undefined; state.hasData = false; state.filtered = false; state.viewPaths = null;
     state.lastText = null;
     state.marks = null;
+    setTimeout(updateSaveResultBtn);
     showRemoved(null);
     el.raw.textContent = '';
     el.jpStatus.textContent = '';
@@ -533,6 +545,7 @@
   }
 
   function renderView() {
+    updateSaveResultBtn();
     if (!state.hasData) return;
     Tree.render(state.view);
     const pretty = stringify(state.view, 2);
@@ -1036,6 +1049,11 @@
       : [];
   }
   window.App = {
+    /** name of the folder file the input came from (null when typed / pasted / from elsewhere) */
+    setSourceFile(name) { state.sourceFile = name || null; updateSaveResultBtn(); },
+    getResult() {
+      return state.hasData ? { value: state.view, filtered: state.filtered, source: state.sourceFile } : null;
+    },
     toast,
     isSnapshot(o) { return !!(o && typeof o === 'object' && o.app === 'json-parser' && o.request); },
     suggestName() {
@@ -1129,6 +1147,7 @@
       saveState();
     },
     loadText(text) {
+      state.sourceFile = null;
       let obj = null;
       try { obj = JSON.parse(text); } catch (e) { /* not strict JSON */ }
       if (this.isSnapshot(obj)) { this.loadSnapshot(obj); return 'request'; }

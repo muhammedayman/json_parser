@@ -413,3 +413,5 @@ dialog form { text-align: right; }
 }
 .removed-head { color: #ff4d4f; }
 .removed-box { border-color: rgba(255, 77, 79, .6); background: rgba(255, 77, 79, .07); }
+.save-result { display: inline-flex; align-items: center; gap: 5px; background: rgba(34, 197, 94, .14); border-color: rgba(34, 197, 94, .55); color: #86efac; }
+.save-result:hover { background: rgba(34, 197, 94, .25); border-color: var(--ok); }

@@ -6,7 +6,7 @@
   <title>JSON Parser &amp; API Client</title>
   <meta name="description" content="Parse, format, search and filter JSON (JSONPath) — handles escaped JSON strings and Python dicts — and call APIs with custom headers and body.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%238b5cf6'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='monospace' font-weight='bold'>{}</text></svg>">
-  <link rel="stylesheet" href="css/style.css?v=20261211-7">
+  <link rel="stylesheet" href="css/style.css?v=20261211-8">
 </head>
 <body>
   <header class="topbar">
@@ -138,6 +138,10 @@
           <button id="collapseAll" title="Collapse everything">Collapse all</button>
           <button id="copyResult" title="Copy the result as formatted JSON">Copy</button>
           <button id="downloadResult" title="Download the result as a .json file">Download</button>
+          <button id="saveResultBtn" class="save-result hidden" title="Save the parsed result next to the input file">
+            <svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h14V8.83L15.17 5H15v4H7V5H5zm4 0v2h4V5H9zm3 7a3 3 0 1 1 0 6 3 3 0 0 1 0-6z"/></svg>
+            Save result to folder
+          </button>
         </div>
         <div class="removed-box hidden" id="removedBox">
           <div class="removed-head">
@@ -275,9 +279,9 @@
   <div class="drop-overlay" id="dropOverlay">Drop a .json file to open it</div>
   <div id="toast" class="toast"></div>
 
-  <script src="js/parser.js?v=20261211-7"></script>
-  <script src="js/jsonpath.js?v=20261211-7"></script>
-  <script src="js/app.js?v=20261211-7"></script>
-  <script src="js/storage.js?v=20261211-7"></script>
+  <script src="js/parser.js?v=20261211-8"></script>
+  <script src="js/jsonpath.js?v=20261211-8"></script>
+  <script src="js/app.js?v=20261211-8"></script>
+  <script src="js/storage.js?v=20261211-8"></script>
 </body>
 </html>
