@@ -10,7 +10,7 @@
 
   const el = {
     method: $('#method'), url: $('#url'), send: $('#sendBtn'),
-    input: $('#input'), gutter: $('#gutter'), inputStatus: $('#inputStatus'), nested: $('#nestedToggle'),
+    input: $('#input'), gutter: $('#gutter'), inputStatus: $('#inputStatus'), nested: $('#nestedToggle'), remember: $('#rememberToggle'),
     tree: $('#tree'), raw: $('#raw'), resHeaders: $('#resHeaders'), resHeadersCount: $('#resHeadersCount'),
     statusPill: $('#statusPill'), timePill: $('#timePill'), sizePill: $('#sizePill'), sourceLabel: $('#sourceLabel'),
     search: $('#search'), searchMode: $('#searchMode'), searchCount: $('#searchCount'),
@@ -412,6 +412,7 @@
       if (r.ok && r.value !== null && typeof r.value === 'object') { setMarks(r.marks); showData(r.value); showRemoved(r.removed); }
       else showText(out, res.headers.get('content-type'));
       if (notice) toast(notice);
+      saveState(); // keep the response for next time (when "Remember input" is on)
     } catch (e) {
       clearData();
       if (e.name === 'AbortError') {
@@ -1002,27 +1003,43 @@
 
   /* ================= persistence ================= */
   function saveState() { saveStateDebounced(); }
-  const saveStateDebounced = debounce(() => {
+  const saveStateDebounced = debounce(writeState, 400);
+  function writeState() {
+    // settings are always kept; what you typed only when "Remember input" is on
     const s = {
-      method: el.method.value, url: el.url.value, input: el.input.value,
-      params: state.params, headers: state.headers,
-      auth: { type: el.authType.value, token: el.authToken.value, user: el.authUser.value, pass: el.authPass.value },
-      nested: el.nested.checked, jsonpath: el.jsonpath.value, searchMode: el.searchMode.value,
+      remember: el.remember.checked,
+      nested: el.nested.checked, searchMode: el.searchMode.value,
       left: document.documentElement.style.getPropertyValue('--left'),
     };
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch (e) {
-      try { s.input = ''; localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch (e2) { /* storage full */ }
+    if (el.remember.checked) {
+      Object.assign(s, {
+        method: el.method.value, url: el.url.value, input: el.input.value,
+        params: state.params, headers: state.headers,
+        auth: { type: el.authType.value, token: el.authToken.value, user: el.authUser.value, pass: el.authPass.value },
+        jsonpath: el.jsonpath.value,
+      });
+      // the last API response, so it is still there next time
+      const m = state.lastMeta;
+      if (hasUrl() && m && m.source !== 'Parsed from input' && (state.hasData || state.lastText != null)) {
+        s.lastResponse = { status: m.status, timeMs: m.ms, size: m.bytes, source: m.source, headers: state.resHeaders, savedAt: Date.now() };
+        if (state.hasData) s.lastResponse.json = state.data; else s.lastResponse.text = state.lastText;
+      }
     }
-  }, 400);
+    for (const drop of [null, 'lastResponse', 'input']) {
+      if (drop) delete s[drop];
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); return; } catch (e) { /* too big: drop the largest part */ }
+    }
+  }
 
   function loadState() {
     let s = null;
     try { s = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch (e) { /* ignore */ }
-    if (!s) {
-      el.input.value = SAMPLE;
-      state.headers = [{ on: true, key: 'Accept', value: 'application/json' }];
-      return;
-    }
+    if (!s) return null; // first visit: start empty
+    el.remember.checked = s.remember !== false;
+    el.nested.checked = s.nested !== false;
+    el.searchMode.value = s.searchMode || 'keys';
+    if (s.left) document.documentElement.style.setProperty('--left', s.left);
+    if (s.remember === false) return null;
     el.method.value = s.method || 'GET';
     el.url.value = s.url || '';
     el.input.value = s.input || '';
@@ -1034,11 +1051,16 @@
       el.authUser.value = s.auth.user || '';
       el.authPass.value = s.auth.pass || '';
     }
-    el.nested.checked = s.nested !== false;
     el.jsonpath.value = s.jsonpath || '';
-    el.searchMode.value = s.searchMode || 'keys';
-    if (s.left) document.documentElement.style.setProperty('--left', s.left);
+    return s.lastResponse || null;
   }
+
+  el.remember.addEventListener('change', () => {
+    writeState();
+    toast(el.remember.checked
+      ? 'Your input and last result will be kept in this browser'
+      : 'Not kept any more — the page will open empty next time');
+  });
 
   /* ================= snapshot API (used by storage.js) ================= */
   const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-webhook-secret)$/i;
@@ -1161,7 +1183,7 @@
   };
 
   /* ================= init ================= */
-  loadState();
+  const lastResponse = loadState();
   renderKV('params');
   renderKV('headers');
   kvChanged();
@@ -1169,7 +1191,16 @@
   updateGutter();
   updateSendLabel();
   updateUrlPreview();
-  if (hasUrl()) {
+  if (hasUrl() && lastResponse && (lastResponse.json !== undefined || lastResponse.text != null)) {
+    // the last API response from your previous visit
+    state.resHeaders = Array.isArray(lastResponse.headers) ? lastResponse.headers : [];
+    renderResHeaders();
+    const when = lastResponse.savedAt ? ' · last result from ' + new Date(lastResponse.savedAt).toLocaleString() : '';
+    setMeta(lastResponse.status && lastResponse.status.label ? lastResponse.status : { label: 'Last result', cls: 'ok' },
+      lastResponse.timeMs == null ? null : lastResponse.timeMs, lastResponse.size == null ? null : lastResponse.size,
+      (lastResponse.source || '') + when);
+    if (lastResponse.json !== undefined) showData(lastResponse.json); else showText(String(lastResponse.text), null);
+  } else if (hasUrl()) {
     showPlaceholder('↗', 'Press <b>Send</b> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) to call the API.<br>Clear the URL to just parse the input.');
   } else {
     parseInput();
