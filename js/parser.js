@@ -32,6 +32,49 @@
     return s;
   }
 
+  /**
+   * Repair JSON that was cut off (e.g. logs truncated at N chars): close an open string,
+   * drop a dangling key / comma, and close every open array / object.
+   * Returns { value } or null when the text is not truncated JSON.
+   */
+  function repairTruncated(s) {
+    const stack = [];
+    let inStr = false, esc = false, lastComma = -1, stackAtComma = null;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') inStr = true;
+      else if (c === '{') stack.push('}');
+      else if (c === '[') stack.push(']');
+      else if (c === '}' || c === ']') { if (stack.pop() !== c) return null; }
+      else if (c === ',') { lastComma = i; stackAtComma = stack.slice(); }
+    }
+    if (!stack.length) return null; // complete (or not JSON at all)
+    const close = (st) => st.slice().reverse().join('');
+    let a = s;
+    if (inStr) a = a.replace(/\\u[0-9a-fA-F]{0,3}$/, '').replace(/(^|[^\\])((?:\\\\)*)\\$/, '$1$2') + '"';
+    a = a.replace(/\s+$/, '');
+    const closers = close(stack);
+    const tries = [
+      a + closers,
+      a.replace(/,$/, '') + closers,
+      a.replace(/[-+.eE]$/, '') + closers,
+      a.replace(/:$/, ': null') + closers,
+      a.replace(/\b[a-zA-Z]+$/, 'null') + closers,
+      a + ': null' + closers,
+    ];
+    if (lastComma >= 0) tries.push(s.slice(0, lastComma) + close(stackAtComma));
+    for (const t of tries) {
+      try { return { value: JSON.parse(t), closed: stack.length }; } catch (e) { /* next */ }
+    }
+    return null;
+  }
+
   /** Undo one level of string escaping: \" -> ", \\ -> \, \n -> newline, \uXXXX -> char. */
   function unescapeOnce(s) {
     let out = '';
@@ -238,10 +281,17 @@
   function deepParse(v, ctr, depth) {
     if (depth > 64) return v;
     if (typeof v === 'string') {
-      if (v.length > 1 && looksLikeJson(v)) {
+      const t = v.trim();
+      if (t.length > 1 && (t[0] === '{' || t[0] === '[')) {
         let p;
-        try { p = JSON.parse(v); } catch (e) {
-          try { p = JSON.parse(unescapeOnce(v)); } catch (e2) { return v; }
+        if (looksLikeJson(t)) {
+          try { p = JSON.parse(t); } catch (e) {
+            try { p = JSON.parse(unescapeOnce(t)); } catch (e2) { /* maybe truncated */ }
+          }
+        }
+        if (p === undefined && t.length > 20) {
+          const r = repairTruncated(t);
+          if (r) { p = r.value; if (p && typeof p === 'object') ctr.repaired++; }
         }
         if (p && typeof p === 'object') { ctr.n++; return deepParse(p, ctr, depth + 1); }
       }
@@ -262,9 +312,10 @@
 
   function finish(value, fixes, opts) {
     if (opts.nested && value && typeof value === 'object') {
-      const ctr = { n: 0 };
+      const ctr = { n: 0, repaired: 0 };
       value = deepParse(value, ctr, 0);
       if (ctr.n) fixes.push(`Expanded ${ctr.n} nested JSON string${ctr.n === 1 ? '' : 's'}`);
+      if (ctr.repaired) fixes.push(`⚠ ${ctr.repaired} nested JSON string${ctr.repaired === 1 ? ' was' : 's were'} truncated — closed the open brackets`);
     }
     return { ok: true, value, fixes };
   }
@@ -281,8 +332,17 @@
 
     let firstError = null;
     for (let round = 0; round < 6; round++) {
+      const wasSingle = s[0] === "'";
       const w = stripWrapper(s, false);
-      if (w !== s) { fixes.push('Removed surrounding quotes'); s = w; }
+      if (w !== s) {
+        fixes.push('Removed surrounding quotes');
+        s = w;
+        // SQL / shell style: inside '...' an apostrophe is written as ''
+        if (wasSingle && s.indexOf("''") !== -1) {
+          const sq = s.replace(/''/g, "'");
+          if (tryStrict(sq).ok || !tryStrict(s).ok) { s = sq; fixes.push("Converted '' to '"); }
+        }
+      }
 
       const strict = tryStrict(s);
       if (strict.ok) {
@@ -324,6 +384,12 @@
 
       const d = stripWrapper(s, true);
       if (d !== s) { fixes.push('Removed surrounding quotes'); s = d; continue; }
+
+      const rep = repairTruncated(s);
+      if (rep) {
+        fixes.push(`⚠ Input looks truncated — closed ${rep.closed} open bracket${rep.closed === 1 ? '' : 's'}`);
+        return finish(rep.value, fixes, opts);
+      }
       break;
     }
     if (firstError && firstError.line) {
@@ -332,5 +398,5 @@
     return { ok: false, error: firstError || { message: 'Invalid JSON' }, fixes };
   }
 
-  global.SmartJSON = { parse, unescapeOnce, relaxedParse, looksLikeJson };
+  global.SmartJSON = { parse, unescapeOnce, relaxedParse, looksLikeJson, repairTruncated };
 })(window);

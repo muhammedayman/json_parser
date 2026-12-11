@@ -147,6 +147,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .statusline { flex: none; padding: 5px 12px; font-size: 12px; border-top: 1px solid var(--border); min-height: 27px; color: var(--muted); }
 .statusline.ok { color: var(--ok); }
 .statusline.err { color: var(--err); }
+.statusline.warn { color: var(--warn); }
 
 /* ---------- key/value editors ---------- */
 .kv-head { display: flex; align-items: center; padding: 10px 12px 6px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }

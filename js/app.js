@@ -331,7 +331,8 @@
     const r = SmartJSON.parse(text, { nested: el.nested.checked });
     const ms = performance.now() - t0;
     if (r.ok) {
-      setInputStatus('ok', '✓ Valid JSON' + (r.fixes.length ? ' — ' + r.fixes.join(' · ') : ''));
+      const warn = r.fixes.some((f) => f.startsWith('⚠'));
+      setInputStatus(warn ? 'warn' : 'ok', (warn ? '✓ Parsed' : '✓ Valid JSON') + (r.fixes.length ? ' — ' + r.fixes.join(' · ') : ''));
       setMeta({ label: 'Parsed', cls: 'ok' }, ms, byteLen(text), 'Parsed from input');
       showData(r.value);
     } else {
