@@ -75,6 +75,186 @@
     return null;
   }
 
+  /* ---------- fragments: JSON whose beginning was cut off ---------- */
+  const MISSING_KEY = '_missing_key';
+
+  function tryAny(t) {
+    try { return { ok: true, value: JSON.parse(t) }; } catch (e) { /* next */ }
+    try { return { ok: true, value: relaxedParse(t) }; } catch (e) { /* next */ }
+    return { ok: false };
+  }
+
+  /**
+   * Add missing brackets at either end, e.g.
+   *   "a": 1}          -> {"a": 1}
+   *   "a": {"b": [1, 2  -> {"a": {"b": [1, 2]}}
+   *   "a": 1, "b": 2   -> {"a": 1, "b": 2}
+   */
+  function closeMissingOpeners(t) {
+    const stack = [];
+    const missing = [];
+    let inStr = false, esc = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === '"') inStr = false;
+        continue;
+      }
+      if (c === '"') inStr = true;
+      else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');
+      else if (c === '}' || c === ']') {
+        if (stack.length) stack.pop();
+        else missing.push(c === '}' ? '{' : '[');
+      }
+    }
+    const bareMembers = !missing.length && !stack.length && /^"(?:[^"\\]|\\.)*"\s*:/.test(t);
+    if (!missing.length && !bareMembers && !(stack.length && /^"(?:[^"\\]|\\.)*"\s*:/.test(t))) return null;
+
+    const openers = bareMembers ? ['{'] : missing.reverse(); // outermost first
+    if (!openers.length) openers.push('{'); // only closers missing but text starts with  "key":
+    // Every outer object holds the next container as its first value, which needs a key.
+    const KEY = '"' + MISSING_KEY + '": ';
+    const outer = openers.slice(0, -1).map((o) => (o === '{' ? o + KEY : o)).join('');
+    const inner = openers[openers.length - 1];
+    let closers = stack.slice().reverse().join('');
+    let body = t;
+    if (inStr) body = body.replace(/\\$/, '') + '"';
+    if (bareMembers) closers = '}';
+    else if (!missing.length) closers += '}';
+    const heads = [];
+    // extra = 1: one more enclosing object, cut at both ends, e.g.  "c": 3}, "d": {"e": [4
+    for (let extra = 0; extra <= (stack.length && missing.length ? 1 : 0); extra++) {
+      const pre = extra ? '{' + KEY : '';
+      const post = extra ? '}' : '';
+      const ops = extra ? ['{'].concat(openers) : openers;
+      heads.push({ head: pre + outer + inner, post, ops, keyed: extra > 0 || (openers.length > 1 && openers.slice(0, -1).includes('{')) });
+      // the text itself starts with a value that has no key:  "x", "b": 1}  ->  {"_missing_key": "x", "b": 1}
+      if (inner === '{' && !bareMembers) heads.push({ head: pre + outer + inner + KEY, post, ops, keyed: true });
+    }
+    const done = (h, value, nClose) => ({ value, openers: h.ops, added: { open: h.ops.length, close: nClose }, keyed: h.keyed });
+    for (const h of heads) {
+      const r = tryAny(h.head + body + closers + h.post);
+      if (r.ok) return done(h, r.value, closers.length + h.post.length);
+    }
+    if (closers) {
+      for (const h of heads) {
+        const rep = repairTruncated(h.head + t); // let the truncation repair choose how to close
+        if (rep) return done(h, rep.value, rep.closed);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Recover JSON whose start is missing (and that may carry stray quotes at the ends).
+   * Returns { value, fixes[], removed: { before, after } } or null.
+   */
+  function fixFragment(s) {
+    if (s.length > 5e6) return null;
+    const lead = /^[\s'"`]+/;
+    const trail = /[\s'"`;]+$/;
+    const variants = [];
+    const add = (t, before, after) => { if (t && !variants.some((v) => v.t === t)) variants.push({ t, before, after }); };
+    add(s, '', '');
+    const tl = s.replace(trail, (m) => (m.trim() ? '' : m));
+    add(tl.trim(), '', s.slice(tl.length).trim());
+    const ld = s.replace(lead, '');
+    add(ld.trim(), s.slice(0, s.length - ld.length).trim(), '');
+    const both = ld.replace(trail, '');
+    add(both.trim(), s.slice(0, s.length - ld.length).trim(), ld.slice(both.length).trim());
+
+    // a stray ' at one end means the text was single-quoted, where an apostrophe is written ''
+    for (let i = variants.length - 1; i >= 0; i--) {
+      const v = variants[i];
+      if ((v.before + v.after).indexOf("'") !== -1 && v.t.indexOf("''") !== -1) {
+        variants.splice(i, 0, { t: v.t.replace(/''/g, "'"), before: v.before, after: v.after, sql: true });
+      }
+    }
+
+    for (const v of variants) {
+      let r = closeMissingOpeners(v.t);
+      let cutBefore = '';
+      if (!r && v.t[0] !== '{' && v.t[0] !== '[') {
+        // the cut may fall inside a key or string: drop text up to an early  , "key"
+        // ... or at the first  "key":  after other text
+        const re = /,\s*(?=")|(?:^|\s)(?="(?:[^"\\]|\\.)*"\s*:)/g;
+        let m, tries = 0;
+        while (!r && (m = re.exec(v.t)) && tries++ < 40 && m.index < 20000) {
+          if (m[0] === '') re.lastIndex++;
+          const at = m.index + m[0].length;
+          if (at === 0) continue;
+          r = closeMissingOpeners(v.t.slice(at).trim());
+          if (r) cutBefore = v.t.slice(0, at);
+        }
+      }
+      if (r) {
+        const fixes = [];
+        if (v.sql) fixes.push("Converted '' to '");
+        const removed = { before: (v.before + cutBefore).trim(), after: v.after };
+        if (removed.before.length > 1 || removed.after.length > 1) fixes.push('Removed text that is not part of the JSON');
+        else if (removed.before || removed.after) fixes.push('Removed a stray quote');
+        const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+        const what = [`${pl(r.added.open, 'missing opening bracket')} (${r.openers.join(' ')})`];
+        if (r.added.close) what.push(pl(r.added.close, 'missing closing bracket'));
+        fixes.push(`⚠ Brackets were missing — added ${what.join(' and ')}` +
+          (r.keyed ? `; a value without a key is shown as "${MISSING_KEY}"` : ''));
+        return { value: r.value, fixes, removed };
+      }
+    }
+    return null;
+  }
+
+  /** Last resort: find the biggest {...} / [...] in the text that parses (or can be repaired). */
+  function extractLargest(s) {
+    if (s.length > 5e6) return null;
+    let best = null;
+    let budget = 3e7; // characters scanned
+    let starts = 0;
+    for (let i = 0; i < s.length && starts < 400 && budget > 0; i++) {
+      const c = s[i];
+      if (c !== '{' && c !== '[') continue;
+      if (best && s.length - i <= best.end - best.start) break; // cannot beat it any more
+      starts++;
+      // find the matching close, string-aware
+      const stack = [];
+      let inStr = false, esc = false, end = -1;
+      for (let j = i; j < s.length; j++) {
+        budget--;
+        const d = s[j];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (d === '\\') esc = true;
+          else if (d === '"') inStr = false;
+          continue;
+        }
+        if (d === '"') inStr = true;
+        else if (d === '{' || d === '[') stack.push(d === '{' ? '}' : ']');
+        else if (d === '}' || d === ']') {
+          if (stack.pop() !== d) break;
+          if (!stack.length) { end = j + 1; break; }
+        }
+      }
+      let value, ok = false, stop = end;
+      if (end > 0) {
+        const r = tryAny(s.slice(i, end));
+        if (r.ok) { ok = true; value = r.value; }
+      } else if (!best) {
+        const rep = repairTruncated(s.slice(i));
+        if (rep && rep.value && typeof rep.value === 'object') { ok = true; value = rep.value; stop = s.length; }
+      }
+      if (ok && value && typeof value === 'object' && (!best || stop - i > best.end - best.start)) {
+        best = { start: i, end: stop, value };
+      }
+    }
+    if (!best) return null;
+    return {
+      value: best.value,
+      removed: { before: s.slice(0, best.start).trim(), after: s.slice(best.end).trim() },
+    };
+  }
+
   /** Undo one level of string escaping: \" -> ", \\ -> \, \n -> newline, \uXXXX -> char. */
   function unescapeOnce(s) {
     let out = '';
@@ -310,14 +490,16 @@
     return v;
   }
 
-  function finish(value, fixes, opts) {
+  function finish(value, fixes, opts, removed) {
     if (opts.nested && value && typeof value === 'object') {
       const ctr = { n: 0, repaired: 0 };
       value = deepParse(value, ctr, 0);
       if (ctr.n) fixes.push(`Expanded ${ctr.n} nested JSON string${ctr.n === 1 ? '' : 's'}`);
       if (ctr.repaired) fixes.push(`⚠ ${ctr.repaired} nested JSON string${ctr.repaired === 1 ? ' was' : 's were'} truncated — closed the open brackets`);
     }
-    return { ok: true, value, fixes };
+    const out = { ok: true, value, fixes };
+    if (removed && (removed.before.length > 1 || removed.after.length > 1)) out.removed = removed;
+    return out;
   }
 
   /**
@@ -331,6 +513,7 @@
     if (!s) return { ok: false, empty: true, error: { message: 'Nothing to parse' }, fixes };
 
     let firstError = null;
+    let s0 = null, fixes0 = null;
     for (let round = 0; round < 6; round++) {
       const wasSingle = s[0] === "'";
       const w = stripWrapper(s, false);
@@ -343,6 +526,8 @@
           if (tryStrict(sq).ok || !tryStrict(s).ok) { s = sq; fixes.push("Converted '' to '"); }
         }
       }
+
+      if (round === 0) { s0 = s; fixes0 = fixes.slice(); }
 
       const strict = tryStrict(s);
       if (strict.ok) {
@@ -377,6 +562,12 @@
         }
       }
 
+      const frag = fixFragment(s);
+      if (frag) {
+        fixes.push(...frag.fixes);
+        return finish(frag.value, fixes, opts, frag.removed);
+      }
+
       if (s.indexOf('\\') !== -1) {
         const u = unescapeOnce(s).trim();
         if (u !== s) { fixes.push('Removed escape backslashes'); s = u; continue; }
@@ -391,6 +582,13 @@
         return finish(rep.value, fixes, opts);
       }
       break;
+    }
+    // last resort: keep the biggest part that is JSON and report the rest as removed
+    const ex = s0 && extractLargest(s0);
+    if (ex) {
+      const n = ex.removed.before.length + ex.removed.after.length;
+      const f = fixes0.concat([`⚠ Only part of the input is JSON — ${n} character${n === 1 ? '' : 's'} of other text removed`]);
+      return finish(ex.value, f, opts, ex.removed);
     }
     if (firstError && firstError.line) {
       firstError.message += ` (line ${firstError.line}, column ${firstError.col})`;

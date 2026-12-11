@@ -336,6 +336,7 @@
       setInputStatus(warn ? 'warn' : 'ok', (warn ? '✓ Parsed' : '✓ Valid JSON') + (r.fixes.length ? ' — ' + r.fixes.join(' · ') : ''));
       setMeta({ label: 'Parsed', cls: 'ok' }, ms, byteLen(text), 'Parsed from input');
       showData(r.value);
+      showRemoved(r.removed);
     } else {
       setInputStatus('err', '✕ ' + r.error.message);
       setMeta({ label: 'Invalid JSON', cls: 'err' }, null, byteLen(text), 'Parsed from input');
@@ -399,7 +400,7 @@
         return;
       }
       const r = SmartJSON.parse(out, { nested: el.nested.checked });
-      if (r.ok && r.value !== null && typeof r.value === 'object') showData(r.value);
+      if (r.ok && r.value !== null && typeof r.value === 'object') { showData(r.value); showRemoved(r.removed); }
       else showText(out, res.headers.get('content-type'));
       if (notice) toast(notice);
     } catch (e) {
@@ -421,10 +422,37 @@
   function clearData() {
     state.data = undefined; state.view = undefined; state.hasData = false; state.filtered = false; state.viewPaths = null;
     state.lastText = null;
+    showRemoved(null);
     el.raw.textContent = '';
     el.jpStatus.textContent = '';
     clearSearchUI();
   }
+  /* text that was cut away to get valid JSON */
+  const removedEl = { box: $('#removedBox'), body: $('#removedBody'), count: $('#removedCount'), toggle: $('#removedToggle') };
+  let removedText = '';
+  function showRemoved(removed) {
+    const parts = removed ? [['Before the JSON', removed.before], ['After the JSON', removed.after]].filter((p) => p[1]) : [];
+    removedText = parts.map((p) => p[1]).join('\n\n');
+    removedEl.box.classList.toggle('hidden', !parts.length);
+    if (!parts.length) return;
+    const n = parts.reduce((a, p) => a + p[1].length, 0);
+    removedEl.count.textContent = `(${n.toLocaleString()} character${n === 1 ? '' : 's'})`;
+    removedEl.body.innerHTML = '';
+    for (const [label, text] of parts) {
+      const h = document.createElement('div');
+      h.className = 'removed-label';
+      h.textContent = label;
+      const pre = document.createElement('pre');
+      pre.textContent = text.length > 20000 ? text.slice(0, 20000) + '\n… (' + (text.length - 20000) + ' more characters — use Copy)' : text;
+      removedEl.body.append(h, pre);
+    }
+  }
+  removedEl.toggle.addEventListener('click', () => {
+    const hidden = removedEl.body.classList.toggle('hidden');
+    removedEl.toggle.textContent = hidden ? 'Show' : 'Hide';
+  });
+  $('#removedCopy').addEventListener('click', () => copyText(removedText, 'Copied removed text'));
+
   function showPlaceholder(big, html) {
     Tree.reset();
     el.tree.innerHTML = `<div class="placeholder"><div class="big">${big}</div><div>${html}</div></div>`;
