@@ -335,6 +335,7 @@
       const warn = r.fixes.some((f) => f.startsWith('⚠'));
       setInputStatus(warn ? 'warn' : 'ok', (warn ? '✓ Parsed' : '✓ Valid JSON') + (r.fixes.length ? ' — ' + r.fixes.join(' · ') : ''));
       setMeta({ label: 'Parsed', cls: 'ok' }, ms, byteLen(text), 'Parsed from input');
+      setMarks(r.marks);
       showData(r.value);
       showRemoved(r.removed);
     } else {
@@ -346,7 +347,14 @@
   }
   function setInputStatus(cls, text) {
     el.inputStatus.className = 'statusline ' + cls;
-    el.inputStatus.textContent = text;
+    el.inputStatus.textContent = '';
+    // corrections (⚠ …) are shown red and bold
+    text.split(/( — | · )/).forEach((part) => {
+      const sp = document.createElement('span');
+      sp.textContent = part;
+      if (part.startsWith('⚠')) sp.className = 'fix-strong';
+      el.inputStatus.appendChild(sp);
+    });
   }
 
   /* ================= API request ================= */
@@ -400,7 +408,7 @@
         return;
       }
       const r = SmartJSON.parse(out, { nested: el.nested.checked });
-      if (r.ok && r.value !== null && typeof r.value === 'object') { showData(r.value); showRemoved(r.removed); }
+      if (r.ok && r.value !== null && typeof r.value === 'object') { setMarks(r.marks); showData(r.value); showRemoved(r.removed); }
       else showText(out, res.headers.get('content-type'));
       if (notice) toast(notice);
     } catch (e) {
@@ -422,6 +430,7 @@
   function clearData() {
     state.data = undefined; state.view = undefined; state.hasData = false; state.filtered = false; state.viewPaths = null;
     state.lastText = null;
+    state.marks = null;
     showRemoved(null);
     el.raw.textContent = '';
     el.jpStatus.textContent = '';
@@ -437,12 +446,17 @@
     if (!parts.length) return;
     const n = parts.reduce((a, p) => a + p[1].length, 0);
     removedEl.count.textContent = `(${n.toLocaleString()} character${n === 1 ? '' : 's'})`;
+    const open = n <= 300; // short removals are shown right away
+    removedEl.body.classList.toggle('hidden', !open);
+    removedEl.toggle.textContent = open ? 'Hide' : 'Show';
     removedEl.body.innerHTML = '';
     for (const [label, text] of parts) {
       const h = document.createElement('div');
       h.className = 'removed-label';
       h.textContent = label;
       const pre = document.createElement('pre');
+      pre.className = 'struck';
+      pre.title = 'Removed from the input — not part of the JSON';
       pre.textContent = text.length > 20000 ? text.slice(0, 20000) + '\n… (' + (text.length - 20000) + ' more characters — use Copy)' : text;
       removedEl.body.append(h, pre);
     }
@@ -506,6 +520,9 @@
     $('.text-body', el.tree).textContent = text;
     el.raw.textContent = text;
     state.lastText = text;
+  }
+  function setMarks(m) {
+    state.marks = m ? { open: new Set(m.open), close: new Set(m.close), keys: new Set(m.keys), str: new Set(m.str) } : null;
   }
   function showData(value) {
     state.lastText = null;
@@ -575,9 +592,14 @@
       const line = document.createElement('div');
       line.className = 'line';
       line.appendChild(span('tog', ''));
+      const mk = state.marks ? JSON.stringify(fullPath(path)) : null;
+      const fixed = (set, elm, title) => {
+        if (mk && state.marks[set].has(mk)) { elm.classList.add('fixed'); elm.title = title; }
+        return elm;
+      };
       if (k !== null) {
         if (typeof k === 'number') line.appendChild(span('idx', String(k)));
-        else line.appendChild(span('key', JSON.stringify(k)));
+        else line.appendChild(fixed('keys', span('key', JSON.stringify(k)), 'Placeholder key — this value had no key in the input'));
         line.appendChild(span('colon', ': '));
       }
       node.appendChild(line);
@@ -593,9 +615,11 @@
         node.classList.add('container');
         const bc = 'br b' + (depth % 4);
         const [o, c] = isArr ? ['[', ']'] : ['{', '}'];
-        line.appendChild(span(bc, o));
+        const ADDED_OPEN = `Added '${o}' — it was missing in the input`;
+        const ADDED_CLOSE = `Added '${c}' — it was missing in the input`;
+        line.appendChild(fixed('open', span(bc, o), ADDED_OPEN));
         line.appendChild(span('summary', `↔ ${size} ↦`));
-        line.appendChild(span(bc + ' close-inline', c));
+        line.appendChild(fixed('close', span(bc + ' close-inline', c), ADDED_CLOSE));
         if (!isLast) line.appendChild(span('comma inline-comma', ','));
         line.appendChild(span('meta', isArr ? `${size} item${size === 1 ? '' : 's'}` : `${size} key${size === 1 ? '' : 's'}`));
         const children = document.createElement('div');
@@ -604,7 +628,7 @@
         node._children = children;
         const close = document.createElement('div');
         close.className = 'line close';
-        close.appendChild(span(bc, c));
+        close.appendChild(fixed('close', span(bc, c), ADDED_CLOSE));
         if (!isLast) close.appendChild(span('comma', ','));
         node.appendChild(close);
         if (size === 0) node.classList.add('empty', 'collapsed');
@@ -612,6 +636,12 @@
         else node.classList.add('collapsed');
       } else {
         line.appendChild(valueEl(value));
+        if (mk && state.marks.str.has(mk)) {
+          const cut = span('fixed cut-mark', ' ✂ cut off');
+          cut.title = 'This text was cut off in the input — the closing quote was added';
+          line.lastChild.classList.add('fixed-str');
+          line.appendChild(cut);
+        }
         if (!isLast) line.appendChild(span('comma', ','));
       }
       return node;

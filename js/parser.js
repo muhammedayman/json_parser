@@ -67,10 +67,10 @@
       a.replace(/:$/, ': null') + closers,
       a.replace(/\b[a-zA-Z]+$/, 'null') + closers,
       a + ': null' + closers,
-    ];
-    if (lastComma >= 0) tries.push(s.slice(0, lastComma) + close(stackAtComma));
-    for (const t of tries) {
-      try { return { value: JSON.parse(t), closed: stack.length }; } catch (e) { /* next */ }
+    ].map((t) => ({ t, closed: stack.length, str: inStr }));
+    if (lastComma >= 0) tries.push({ t: s.slice(0, lastComma) + close(stackAtComma), closed: stackAtComma.length, str: false });
+    for (const x of tries) {
+      try { return { value: JSON.parse(x.t), closed: x.closed, strClosed: x.str }; } catch (e) { /* next */ }
     }
     return null;
   }
@@ -129,19 +129,36 @@
       const pre = extra ? '{' + KEY : '';
       const post = extra ? '}' : '';
       const ops = extra ? ['{'].concat(openers) : openers;
-      heads.push({ head: pre + outer + inner, post, ops, keyed: extra > 0 || (openers.length > 1 && openers.slice(0, -1).includes('{')) });
+      heads.push({ head: pre + outer + inner, post, ops, innerKey: false, keyed: extra > 0 || (openers.length > 1 && openers.slice(0, -1).includes('{')) });
       // the text itself starts with a value that has no key:  "x", "b": 1}  ->  {"_missing_key": "x", "b": 1}
-      if (inner === '{' && !bareMembers) heads.push({ head: pre + outer + inner + KEY, post, ops, keyed: true });
+      if (inner === '{' && !bareMembers) heads.push({ head: pre + outer + inner + KEY, post, ops, innerKey: true, keyed: true });
     }
-    const done = (h, value, nClose) => ({ value, openers: h.ops, added: { open: h.ops.length, close: nClose }, keyed: h.keyed });
+    const done = (h, value, nClose, strClosed) => {
+      // paths of the containers whose opening bracket we added, and of the placeholder keys
+      const openPaths = [];
+      const keyPaths = [];
+      let p = [];
+      h.ops.forEach((o, i) => {
+        openPaths.push(p);
+        if (i < h.ops.length - 1) {
+          p = p.concat([o === '{' ? MISSING_KEY : 0]);
+          if (o === '{') keyPaths.push(p);
+        }
+      });
+      if (h.innerKey) keyPaths.push(p.concat([MISSING_KEY]));
+      return {
+        value, openers: h.ops, added: { open: h.ops.length, close: nClose }, keyed: h.keyed,
+        repair: { openPaths, keyPaths, closed: nClose, strClosed: !!strClosed },
+      };
+    };
     for (const h of heads) {
       const r = tryAny(h.head + body + closers + h.post);
-      if (r.ok) return done(h, r.value, closers.length + h.post.length);
+      if (r.ok) return done(h, r.value, closers.length + h.post.length, inStr);
     }
     if (closers) {
       for (const h of heads) {
         const rep = repairTruncated(h.head + t); // let the truncation repair choose how to close
-        if (rep) return done(h, rep.value, rep.closed);
+        if (rep) return done(h, rep.value, rep.closed, rep.strClosed);
       }
     }
     return null;
@@ -200,7 +217,7 @@
         if (r.added.close) what.push(pl(r.added.close, 'missing closing bracket'));
         fixes.push(`⚠ Brackets were missing — added ${what.join(' and ')}` +
           (r.keyed ? `; a value without a key is shown as "${MISSING_KEY}"` : ''));
-        return { value: r.value, fixes, removed };
+        return { value: r.value, fixes, removed, repair: r.repair };
       }
     }
     return null;
@@ -236,21 +253,22 @@
           if (!stack.length) { end = j + 1; break; }
         }
       }
-      let value, ok = false, stop = end;
+      let value, ok = false, stop = end, repInfo = null;
       if (end > 0) {
         const r = tryAny(s.slice(i, end));
         if (r.ok) { ok = true; value = r.value; }
       } else if (!best) {
         const rep = repairTruncated(s.slice(i));
-        if (rep && rep.value && typeof rep.value === 'object') { ok = true; value = rep.value; stop = s.length; }
+        if (rep && rep.value && typeof rep.value === 'object') { ok = true; value = rep.value; stop = s.length; repInfo = rep; }
       }
       if (ok && value && typeof value === 'object' && (!best || stop - i > best.end - best.start)) {
-        best = { start: i, end: stop, value };
+        best = { start: i, end: stop, value, repInfo };
       }
     }
     if (!best) return null;
     return {
       value: best.value,
+      repair: best.repInfo ? { openPaths: [], keyPaths: [], closed: best.repInfo.closed, strClosed: best.repInfo.strClosed } : null,
       removed: { before: s.slice(0, best.start).trim(), after: s.slice(best.end).trim() },
     };
   }
@@ -457,8 +475,37 @@
     return v;
   }
 
+  /* ---------- marks: where the parser added something ---------- */
+  function newMarks() { return { open: new Set(), close: new Set(), keys: new Set(), str: new Set() }; }
+  const pk = (p) => JSON.stringify(p);
+  /** containers along the "last child" chain (where a cut-off end is), plus the final leaf */
+  function lastChain(v) {
+    const containers = [];
+    let p = [];
+    let cur = v;
+    while (cur !== null && typeof cur === 'object') {
+      containers.push(p);
+      const keys = Array.isArray(cur) ? null : Object.keys(cur);
+      const n = keys ? keys.length : cur.length;
+      if (!n) return { containers, leafPath: null, leaf: undefined };
+      const k = keys ? keys[n - 1] : n - 1;
+      p = p.concat([k]);
+      cur = cur[k];
+    }
+    return { containers, leafPath: p, leaf: cur };
+  }
+  function addRepairMarks(marks, value, base, repair) {
+    if (!repair) return;
+    for (const p of repair.openPaths || []) marks.open.add(pk(base.concat(p)));
+    for (const p of repair.keyPaths || []) marks.keys.add(pk(base.concat(p)));
+    const chain = lastChain(value);
+    const n = Math.min(repair.closed || 0, chain.containers.length);
+    for (let i = chain.containers.length - n; i < chain.containers.length; i++) marks.close.add(pk(base.concat(chain.containers[i])));
+    if (repair.strClosed && typeof chain.leaf === 'string') marks.str.add(pk(base.concat(chain.leafPath)));
+  }
+
   /* ---------- nested JSON strings ---------- */
-  function deepParse(v, ctr, depth) {
+  function deepParse(v, ctr, depth, path) {
     if (depth > 64) return v;
     if (typeof v === 'string') {
       const t = v.trim();
@@ -471,34 +518,42 @@
         }
         if (p === undefined && t.length > 20) {
           const r = repairTruncated(t);
-          if (r) { p = r.value; if (p && typeof p === 'object') ctr.repaired++; }
+          if (r) {
+            p = r.value;
+            if (p && typeof p === 'object') { ctr.repaired++; addRepairMarks(ctr.marks, p, path.slice(), { closed: r.closed, strClosed: r.strClosed }); }
+          }
         }
-        if (p && typeof p === 'object') { ctr.n++; return deepParse(p, ctr, depth + 1); }
+        if (p && typeof p === 'object') { ctr.n++; return deepParse(p, ctr, depth + 1, path); }
       }
       return v;
     }
     if (Array.isArray(v)) {
       const out = new Array(v.length);
-      for (let i = 0; i < v.length; i++) out[i] = deepParse(v[i], ctr, depth + 1);
+      for (let i = 0; i < v.length; i++) { path.push(i); out[i] = deepParse(v[i], ctr, depth + 1, path); path.pop(); }
       return out;
     }
     if (v && typeof v === 'object') {
       const o = {};
-      for (const k of Object.keys(v)) setProp(o, k, deepParse(v[k], ctr, depth + 1));
+      for (const k of Object.keys(v)) { path.push(k); setProp(o, k, deepParse(v[k], ctr, depth + 1, path)); path.pop(); }
       return o;
     }
     return v;
   }
 
-  function finish(value, fixes, opts, removed) {
+  function finish(value, fixes, opts, removed, repair) {
+    const marks = newMarks();
+    addRepairMarks(marks, value, [], repair); // before nested expansion changes the leaves
     if (opts.nested && value && typeof value === 'object') {
-      const ctr = { n: 0, repaired: 0 };
-      value = deepParse(value, ctr, 0);
+      const ctr = { n: 0, repaired: 0, marks };
+      value = deepParse(value, ctr, 0, []);
       if (ctr.n) fixes.push(`Expanded ${ctr.n} nested JSON string${ctr.n === 1 ? '' : 's'}`);
       if (ctr.repaired) fixes.push(`⚠ ${ctr.repaired} nested JSON string${ctr.repaired === 1 ? ' was' : 's were'} truncated — closed the open brackets`);
     }
     const out = { ok: true, value, fixes };
-    if (removed && (removed.before.length > 1 || removed.after.length > 1)) out.removed = removed;
+    if (removed && (removed.before || removed.after)) out.removed = removed;
+    if (marks.open.size || marks.close.size || marks.keys.size || marks.str.size) {
+      out.marks = { open: [...marks.open], close: [...marks.close], keys: [...marks.keys], str: [...marks.str] };
+    }
     return out;
   }
 
@@ -565,7 +620,7 @@
       const frag = fixFragment(s);
       if (frag) {
         fixes.push(...frag.fixes);
-        return finish(frag.value, fixes, opts, frag.removed);
+        return finish(frag.value, fixes, opts, frag.removed, frag.repair);
       }
 
       if (s.indexOf('\\') !== -1) {
@@ -579,7 +634,7 @@
       const rep = repairTruncated(s);
       if (rep) {
         fixes.push(`⚠ Input looks truncated — closed ${rep.closed} open bracket${rep.closed === 1 ? '' : 's'}`);
-        return finish(rep.value, fixes, opts);
+        return finish(rep.value, fixes, opts, null, { openPaths: [], keyPaths: [], closed: rep.closed, strClosed: rep.strClosed });
       }
       break;
     }
@@ -588,7 +643,7 @@
     if (ex) {
       const n = ex.removed.before.length + ex.removed.after.length;
       const f = fixes0.concat([`⚠ Only part of the input is JSON — ${n} character${n === 1 ? '' : 's'} of other text removed`]);
-      return finish(ex.value, f, opts, ex.removed);
+      return finish(ex.value, f, opts, ex.removed, ex.repair);
     }
     if (firstError && firstError.line) {
       firstError.message += ` (line ${firstError.line}, column ${firstError.col})`;

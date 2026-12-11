@@ -398,3 +398,18 @@ dialog form { text-align: right; }
 .removed-body { max-height: 180px; overflow: auto; padding: 0 10px 8px; }
 .removed-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 6px 0 3px; }
 .removed-body pre { margin: 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; color: var(--text); background: var(--bg); padding: 6px 8px; border-radius: 5px; }
+
+/* ---------- corrections: added = red bold, removed = struck through ---------- */
+.tree .fixed, .tree .br.fixed {
+  color: #ff4d4f !important; font-weight: 900; background: rgba(255, 77, 79, .16);
+  border-radius: 3px; padding: 0 2px; text-decoration: underline wavy rgba(255, 77, 79, .7); text-underline-offset: 3px;
+}
+.tree .fixed-str { box-shadow: inset -2px 0 0 #ff4d4f; }
+.tree .cut-mark { font-size: 11px; font-family: var(--sans); margin-left: 4px; text-decoration: none; cursor: help; }
+.statusline .fix-strong { color: #ff4d4f; font-weight: 800; }
+.statusline.warn { color: var(--muted); }
+.removed-body pre.struck {
+  color: #ff7b7d; text-decoration: line-through; text-decoration-color: #ff4d4f; text-decoration-thickness: 2px;
+}
+.removed-head { color: #ff4d4f; }
+.removed-box { border-color: rgba(255, 77, 79, .6); background: rgba(255, 77, 79, .07); }
