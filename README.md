@@ -26,6 +26,10 @@ A fast, colourful JSON viewer and mini API client that runs entirely in the brow
   - **GitHub Gist** — paste your own GitHub token (classic, `gist` scope); each request is saved as a secret gist
     in *your* account. Open any gist link someone shares with you.
   - **File** — download / open `.json` files in any browser, or drop a file anywhere on the page.
+  - "Include all data" — untick it to save **only the parsed result**; the name then defaults to `<name>_parsed`
+    (you can change it).
+  - Open a JSON file from the folder and a **Save result to folder** button appears: it saves the parsed result as
+    `<file>_parsed.json` (editable name), optionally with all data.
   - "Leave out auth secrets" (on by default) saves Bearer tokens, passwords and headers such as
     `Authorization`, `Cookie` and `X-Api-Key` empty; when loading, your own values in this browser are kept.
 - Beautify, Minify, Unescape, Escape, Raw view, Copy and Download.

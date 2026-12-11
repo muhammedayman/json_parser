@@ -6,7 +6,7 @@
   <title>JSON Parser &amp; API Client</title>
   <meta name="description" content="Parse, format, search and filter JSON (JSONPath) — handles escaped JSON strings and Python dicts — and call APIs with custom headers and body.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%238b5cf6'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='monospace' font-weight='bold'>{}</text></svg>">
-  <link rel="stylesheet" href="css/style.css?v=20261211-8">
+  <link rel="stylesheet" href="css/style.css?v=20261211-9">
 </head>
 <body>
   <header class="topbar">
@@ -250,7 +250,7 @@
     <div class="store-panel" data-store-panel="file">
       <p class="hint">Works in every browser. You can also drop a <code>.json</code> file anywhere on the page.</p>
       <div class="store-actions">
-        <button id="fileDownload" class="primary">Download request + response</button>
+        <button id="fileDownload" class="primary">Download</button>
         <button id="fileOpen">Open file…</button>
         <input type="file" id="fileInput" accept=".json,.txt,application/json,text/plain" hidden>
       </div>
@@ -266,8 +266,12 @@
       </div>
     </div>
     <div class="save-opts">
-      <label class="check"><input type="checkbox" id="optResponse"> Include response / output</label>
-      <label class="check" title="Bearer token, password and headers like Authorization, Cookie, X-Api-Key are saved empty"><input type="checkbox" id="optSecrets"> Leave out auth secrets</label>
+      <label class="check" title="Off: save only the parsed result (the JSON you see in Preview)"><input type="checkbox" id="optAll"> Include all data (input, request and response)</label>
+      <div class="sub-opts" id="subOpts">
+        <label class="check"><input type="checkbox" id="optResponse"> Include response / output</label>
+        <label class="check" title="Bearer token, password and headers like Authorization, Cookie, X-Api-Key are saved empty"><input type="checkbox" id="optSecrets"> Leave out auth secrets</label>
+      </div>
+      <div class="hint only-parsed" id="onlyParsedHint">Only the parsed result will be saved.</div>
     </div>
 
     <div class="list-wrap" id="listWrap">
@@ -276,12 +280,27 @@
     </div>
   </aside>
 
+  <dialog id="saveResultDialog" class="small-dialog">
+    <h3>Save parsed result</h3>
+    <label class="field">File name
+      <span class="name-row"><input type="text" id="srName" spellcheck="false" autocomplete="off"><span class="ext">.json</span></span>
+    </label>
+    <label class="check"><input type="checkbox" id="srAll"> Include all data (input, request and response)</label>
+    <p class="hint" id="srHint">Only the parsed result will be saved.</p>
+    <p class="hint warn-text hidden" id="srFiltered">A JSONPath filter is on — the filtered result will be saved.</p>
+    <p class="hint" id="srWhere"></p>
+    <div class="dlg-actions">
+      <button id="srCancel" type="button">Cancel</button>
+      <button id="srSave" type="button" class="primary">Save</button>
+    </div>
+  </dialog>
+
   <div class="drop-overlay" id="dropOverlay">Drop a .json file to open it</div>
   <div id="toast" class="toast"></div>
 
-  <script src="js/parser.js?v=20261211-8"></script>
-  <script src="js/jsonpath.js?v=20261211-8"></script>
-  <script src="js/app.js?v=20261211-8"></script>
-  <script src="js/storage.js?v=20261211-8"></script>
+  <script src="js/parser.js?v=20261211-9"></script>
+  <script src="js/jsonpath.js?v=20261211-9"></script>
+  <script src="js/app.js?v=20261211-9"></script>
+  <script src="js/storage.js?v=20261211-9"></script>
 </body>
 </html>

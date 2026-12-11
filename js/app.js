@@ -434,8 +434,7 @@
     const show = !!(state.sourceFile && state.hasData);
     b.classList.toggle('hidden', !show);
     if (show) {
-      const base = state.sourceFile.replace(/\.[^.]+$/, '');
-      b.title = `Save the ${state.filtered ? 'filtered' : 'parsed'} result as “${base}.${state.filtered ? 'filtered' : 'parsed'}.json” in the folder`;
+      b.title = `Save the ${state.filtered ? 'filtered' : 'parsed'} result to the folder (you can change the file name)`;
     }
   }
   function clearData() {
@@ -1051,6 +1050,7 @@
   window.App = {
     /** name of the folder file the input came from (null when typed / pasted / from elsewhere) */
     setSourceFile(name) { state.sourceFile = name || null; updateSaveResultBtn(); },
+    getSourceFile() { return state.sourceFile || null; },
     getResult() {
       return state.hasData ? { value: state.view, filtered: state.filtered, source: state.sourceFile } : null;
     },

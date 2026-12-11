@@ -12,7 +12,7 @@
   const App = window.App;
   const PREFS_KEY = 'json-parser-storage-v1';
 
-  let prefs = { store: '', includeResponse: true, stripSecrets: true, gistToken: '' };
+  let prefs = { store: '', includeAll: true, includeResponse: true, stripSecrets: true, gistToken: '', resultAll: false };
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS_KEY)) || {}); } catch (e) { /* ignore */ }
   function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (e) { /* ignore */ } }
 
@@ -221,7 +221,7 @@
     localStatus: $('#localStatus'), localChoose: $('#localChoose'), localReconnect: $('#localReconnect'),
     gistStatus: $('#gistStatus'), gistToken: $('#gistToken'), gistConnect: $('#gistConnect'), gistConnected: $('#gistConnected'),
     saveBox: $('#saveBox'), listWrap: $('#listWrap'),
-    optResponse: $('#optResponse'), optSecrets: $('#optSecrets'),
+    optResponse: $('#optResponse'), optSecrets: $('#optSecrets'), optAll: $('#optAll'),
   };
   let items = [];
   let current = null; // { store, id, name } — the saved item now loaded in the editor
@@ -248,7 +248,7 @@
   function openDrawer() {
     ui.drawer.classList.add('open');
     ui.backdrop.classList.add('show');
-    if (!ui.name.value) ui.name.value = current ? current.name : App.suggestName();
+    if (!ui.name.value) setName(current ? current.name : defaultName());
     setStore(prefs.store || (Local.supported ? 'local' : 'file'));
   }
   function closeDrawer() {
@@ -268,6 +268,34 @@
   });
 
   if (!Local.supported) ui.drawer.classList.add('no-fsa');
+  /* ---- names: <input file>_parsed for parsed-only saves ---- */
+  let autoName = '';
+  function sourceBase() {
+    const src = App.getSourceFile();
+    return src ? src.replace(/\.[^.]+$/, '') : '';
+  }
+  function defaultName(all) {
+    if (all === undefined) all = prefs.includeAll;
+    const src = sourceBase();
+    if (!all) return (src || App.suggestName()) + '_parsed';
+    return src ? src + ' request' : App.suggestName();
+  }
+  function setName(n) { ui.name.value = n; autoName = n; }
+  function updateAllUI() {
+    ui.optAll.checked = prefs.includeAll;
+    $('#subOpts').classList.toggle('disabled', !prefs.includeAll);
+    ui.optResponse.disabled = ui.optSecrets.disabled = !prefs.includeAll;
+    $('#onlyParsedHint').classList.toggle('hidden', prefs.includeAll);
+  }
+  ui.optAll.addEventListener('change', () => {
+    prefs.includeAll = ui.optAll.checked;
+    savePrefs();
+    updateAllUI();
+    // switch the suggested name, unless the user typed their own
+    if (!ui.name.value.trim() || ui.name.value === autoName) setName(defaultName());
+  });
+  updateAllUI();
+
   ui.optResponse.checked = prefs.includeResponse;
   ui.optSecrets.checked = prefs.stripSecrets;
   ui.optResponse.addEventListener('change', () => { prefs.includeResponse = ui.optResponse.checked; savePrefs(); });
@@ -361,22 +389,32 @@
   function snapshotText(name) {
     return JSON.stringify(App.getSnapshot({ includeResponse: prefs.includeResponse, stripSecrets: prefs.stripSecrets, name }), null, 2);
   }
+  /** what to write: everything (a saved request) or only the parsed result */
+  function contentFor(name, all) {
+    if (all) return snapshotText(name);
+    const r = App.getResult();
+    return r ? JSON.stringify(r.value, null, 2) : null;
+  }
 
   async function save(asNew) {
     const b = activeBackend();
     if (!b) { App.toast(prefs.store === 'gist' ? 'Connect your GitHub token first' : 'Choose a folder first'); return; }
-    const name = ui.name.value.trim() || App.suggestName();
+    const all = prefs.includeAll;
+    const text0 = all ? '' : contentFor('', false);
+    if (!all && text0 == null) { App.toast('Nothing parsed to save yet'); return; }
+    const name = ui.name.value.trim() || defaultName();
     ui.name.value = name;
-    const sameItem = !asNew && current && current.store === b.id;
+    // a parsed-only file never replaces the saved request that is open
+    const sameItem = all && !asNew && current && current.store === b.id;
     let id = sameItem ? current.id : null;
     if (b === Local && fileName(name) !== id && (await Local.exists(name))) {
       if (!confirm(`"${fileName(name)}" already exists in this folder. Replace it?`)) return;
       if (!id) id = fileName(name);
     }
-    const newId = await busy(() => b.write(id, name, snapshotText(name)));
+    const newId = await busy(() => b.write(id, name, all ? snapshotText(name) : text0));
     if (!newId) return;
-    setCurrent({ store: b.id, id: newId, name });
-    App.toast(`Saved “${name}”` + (b === Gist ? ' to GitHub Gist' : ` to ${Local.dir.name}`));
+    if (all) setCurrent({ store: b.id, id: newId, name });
+    App.toast(`Saved ${all ? '' : 'parsed result '}“${name}”` + (b === Gist ? ' to GitHub Gist' : ` to ${Local.dir.name}`));
     refresh();
   }
   $('#saveBtn').addEventListener('click', () => save(false));
@@ -396,8 +434,8 @@
     } else {
       // a plain input file: never let "Save" overwrite it with a saved request
       setCurrent(null);
-      ui.name.value = it.name + ' request';
       if (b === Local) App.setSourceFile(it.id);
+      setName(defaultName());
     }
     renderList();
     App.toast(kind === 'request' ? `Opened “${it.name}”` : `Loaded “${it.id}” — parsed result can be saved to the folder`);
@@ -428,6 +466,19 @@
   }
 
   /* ---- save the parsed result next to its input file ---- */
+  const sr = {
+    dlg: $('#saveResultDialog'), name: $('#srName'), all: $('#srAll'),
+    hint: $('#srHint'), filtered: $('#srFiltered'), where: $('#srWhere'),
+  };
+  let srAuto = '';
+  const srDefault = () => (sourceBase() || App.suggestName()) + (sr.all.checked ? ' request' : '_parsed');
+  function srUpdate() {
+    const r = App.getResult();
+    sr.hint.textContent = sr.all.checked
+      ? 'The input, request and response are saved together (auth secrets follow the Storage setting). Open it later from Storage.'
+      : 'Only the parsed result will be saved.';
+    sr.filtered.classList.toggle('hidden', !(r && r.filtered));
+  }
   $('#saveResultBtn').addEventListener('click', async () => {
     const r = App.getResult();
     if (!r || !r.source) return;
@@ -435,12 +486,33 @@
       if (Local.dir) { await busy(() => Local.reconnect()); }
       if (!Local.ready()) { App.toast('Allow access to the folder in Storage first'); return; }
     }
-    const base = r.source.replace(/\.[^.]+$/, '');
-    const name = `${base}.${r.filtered ? 'filtered' : 'parsed'}`;
-    if (await Local.exists(name) && !confirm(`"${fileName(name)}" already exists in ${Local.dir.name}. Replace it?`)) return;
-    const id = await busy(() => Local.write(null, name, JSON.stringify(r.value, null, 2)));
+    sr.all.checked = !!prefs.resultAll;
+    srAuto = srDefault();
+    sr.name.value = srAuto;
+    sr.where.innerHTML = `Folder: <b>${escapeHtml(Local.dir.name || 'selected folder')}</b>`;
+    srUpdate();
+    sr.dlg.showModal();
+    sr.name.focus();
+    sr.name.select();
+  });
+  sr.all.addEventListener('change', () => {
+    prefs.resultAll = sr.all.checked;
+    savePrefs();
+    if (!sr.name.value.trim() || sr.name.value === srAuto) { srAuto = srDefault(); sr.name.value = srAuto; }
+    srUpdate();
+  });
+  $('#srCancel').addEventListener('click', () => sr.dlg.close());
+  sr.name.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#srSave').click(); } });
+  $('#srSave').addEventListener('click', async () => {
+    const name = sr.name.value.trim().replace(/\.json$/i, '');
+    if (!name) { App.toast('Enter a file name'); return; }
+    const text = contentFor(name, sr.all.checked);
+    if (text == null) { App.toast('Nothing parsed to save'); return; }
+    if (await Local.exists(name) && !confirm(`"${fileName(name)}" already exists in ${Local.dir.name || 'the folder'}. Replace it?`)) return;
+    const id = await busy(() => Local.write(null, name, text));
     if (!id) return;
-    App.toast(`Saved result as “${id}” in ${Local.dir.name}`);
+    sr.dlg.close();
+    App.toast(`Saved “${id}”${Local.dir.name ? ' in ' + Local.dir.name : ''}`);
     if (ui.drawer.classList.contains('open') && prefs.store === 'local') refresh();
   });
 
@@ -487,9 +559,11 @@
 
   /* ---- plain files ---- */
   $('#fileDownload').addEventListener('click', () => {
-    const name = ui.name.value.trim() || App.suggestName();
+    const name = ui.name.value.trim() || defaultName();
+    const text = contentFor(name, prefs.includeAll);
+    if (text == null) { App.toast('Nothing parsed to download yet'); return; }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([snapshotText(name)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     a.download = fileName(name);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
