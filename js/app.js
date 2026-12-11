@@ -87,7 +87,7 @@
   /* ================= tabs ================= */
   $$('.tabs').forEach((nav) => nav.addEventListener('click', (e) => {
     const b = e.target.closest('.tab');
-    if (!b) return;
+    if (!b || !b.dataset.tab) return;
     activateTab(nav.dataset.group, b.dataset.tab);
   }));
   function activateTab(group, name) {
@@ -287,6 +287,7 @@
 
   /* ================= response meta ================= */
   function setMeta(status, ms, bytes, source) {
+    state.lastMeta = { status: { label: status.label, cls: status.cls || '' }, ms, bytes, source };
     el.statusPill.textContent = status.label;
     el.statusPill.className = 'pill ' + (status.cls || '');
     el.timePill.textContent = ms != null ? formatMs(ms) : '';
@@ -419,6 +420,7 @@
   /* ================= result views ================= */
   function clearData() {
     state.data = undefined; state.view = undefined; state.hasData = false; state.filtered = false; state.viewPaths = null;
+    state.lastText = null;
     el.raw.textContent = '';
     el.jpStatus.textContent = '';
     clearSearchUI();
@@ -475,8 +477,10 @@
     el.tree.innerHTML = `<div class="notice">Response is not JSON${contentType ? ' (' + escapeHtml(contentType) + ')' : ''} — showing it as text.</div><pre class="text-body"></pre>`;
     $('.text-body', el.tree).textContent = text;
     el.raw.textContent = text;
+    state.lastText = text;
   }
   function showData(value) {
+    state.lastText = null;
     state.data = value;
     state.hasData = true;
     buildSuggestions(value);
@@ -965,6 +969,119 @@
     el.searchMode.value = s.searchMode || 'keys';
     if (s.left) document.documentElement.style.setProperty('--left', s.left);
   }
+
+  /* ================= snapshot API (used by storage.js) ================= */
+  const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-webhook-secret)$/i;
+  function cleanRows(rows) {
+    return Array.isArray(rows)
+      ? rows.map((r) => ({ on: r.on !== false, key: String(r.key == null ? '' : r.key), value: String(r.value == null ? '' : r.value) }))
+      : [];
+  }
+  window.App = {
+    toast,
+    isSnapshot(o) { return !!(o && typeof o === 'object' && o.app === 'json-parser' && o.request); },
+    suggestName() {
+      const url = el.url.value.trim();
+      if (url) {
+        const seg = url.replace(/[?#].*$/, '').split('/').filter(Boolean).pop() || 'request';
+        return `${el.method.value} ${seg}`.replace(/[\\/:*?"<>|]/g, '-');
+      }
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      return `json ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}`;
+    },
+    getSnapshot(opts) {
+      const o = Object.assign({ includeResponse: true, stripSecrets: true, name: '' }, opts);
+      const strip = o.stripSecrets;
+      const snap = {
+        app: 'json-parser',
+        version: 1,
+        name: o.name,
+        savedAt: new Date().toISOString(),
+        request: {
+          method: el.method.value,
+          url: el.url.value,
+          params: cleanRows(state.params),
+          headers: cleanRows(state.headers).map((h) => (strip && SECRET_HEADER.test(h.key.trim()) ? Object.assign(h, { value: '' }) : h)),
+          auth: {
+            type: el.authType.value,
+            token: strip ? '' : el.authToken.value,
+            user: el.authUser.value,
+            pass: strip ? '' : el.authPass.value,
+          },
+          body: el.input.value,
+          nested: el.nested.checked,
+          jsonpath: el.jsonpath.value,
+        },
+      };
+      if (o.includeResponse && state.lastMeta && (state.hasData || state.lastText != null)) {
+        const m = state.lastMeta;
+        snap.response = { status: m.status, timeMs: m.ms, size: m.bytes, source: m.source, headers: state.resHeaders };
+        if (state.hasData) snap.response.json = state.data; else snap.response.text = state.lastText;
+      }
+      return snap;
+    },
+    loadSnapshot(s) {
+      const r = s.request || {};
+      el.method.value = r.method || 'GET';
+      el.url.value = r.url || '';
+      el.input.value = r.body == null ? '' : String(r.body);
+      state.params = cleanRows(r.params);
+      // secrets that were left out of the file keep the value you already have in this browser
+      const current = state.headers;
+      state.headers = cleanRows(r.headers).map((h) => {
+        if (h.value || !SECRET_HEADER.test(h.key.trim())) return h;
+        const mine = current.find((c) => c.key.trim().toLowerCase() === h.key.trim().toLowerCase() && c.value);
+        return mine ? Object.assign(h, { value: mine.value }) : h;
+      });
+      if (r.auth) {
+        el.authType.value = ['none', 'bearer', 'basic'].includes(r.auth.type) ? r.auth.type : 'none';
+        if (r.auth.token) el.authToken.value = r.auth.token;
+        if (r.auth.user) el.authUser.value = r.auth.user;
+        if (r.auth.pass) el.authPass.value = r.auth.pass;
+      }
+      el.nested.checked = r.nested !== false;
+      el.jsonpath.value = r.jsonpath || '';
+      renderKV('params');
+      renderKV('headers');
+      kvChanged();
+      updateAuthUI();
+      updateGutter();
+      updateSendLabel();
+      updateUrlPreview();
+      activateTab('req', 'body');
+      setInputStatus('', '');
+      const res = s.response;
+      if (res && (res.json !== undefined || res.text != null)) {
+        state.resHeaders = Array.isArray(res.headers) ? res.headers : [];
+        renderResHeaders();
+        const when = s.savedAt ? new Date(s.savedAt).toLocaleString() : '';
+        setMeta(res.status && res.status.label ? res.status : { label: 'Saved', cls: 'ok' },
+          res.timeMs == null ? null : res.timeMs, res.size == null ? null : res.size,
+          [res.source, when && 'saved ' + when].filter(Boolean).join(' · '));
+        if (res.json !== undefined) showData(res.json); else showText(String(res.text), null);
+      } else if (!hasUrl()) {
+        parseInput();
+      } else {
+        state.resHeaders = []; renderResHeaders();
+        setMeta({ label: 'Ready' }, null, null, '');
+        clearData();
+        showPlaceholder('↗', 'Press <b>Send</b> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) to call the API.');
+      }
+      saveState();
+    },
+    loadText(text) {
+      let obj = null;
+      try { obj = JSON.parse(text); } catch (e) { /* not strict JSON */ }
+      if (this.isSnapshot(obj)) { this.loadSnapshot(obj); return 'request'; }
+      activateTab('req', 'body');
+      el.input.value = text;
+      updateGutter();
+      saveState();
+      parseInput();
+      return 'json';
+    },
+  };
 
   /* ================= init ================= */
   loadState();

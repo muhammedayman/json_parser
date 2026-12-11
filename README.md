@@ -19,6 +19,15 @@ A fast, colourful JSON viewer and mini API client that runs entirely in the brow
 - **API client** — enter a URL, pick a method, add params, headers, Bearer / Basic auth and a body, then **Send**.
   The response appears in the same viewer with status, time, size and headers.
   Leave the URL empty and the button simply parses the input.
+- **Saved requests** (the **Saved** button, or `Ctrl + S`) — store the request (method, URL, params, headers,
+  body, JSONPath filter) together with its response / output, and open it again later:
+  - **This computer** — pick a folder once and files are read and written there as `.json`
+    (Chrome / Edge on desktop). Pick your Google Drive, OneDrive or Dropbox folder to sync them to the cloud.
+  - **GitHub Gist** — paste your own GitHub token (classic, `gist` scope); each request is saved as a secret gist
+    in *your* account. Open any gist link someone shares with you.
+  - **File** — download / open `.json` files in any browser, or drop a file anywhere on the page.
+  - "Leave out auth secrets" (on by default) saves Bearer tokens, passwords and headers such as
+    `Authorization`, `Cookie` and `X-Api-Key` empty; when loading, your own values in this browser are kept.
 - Beautify, Minify, Unescape, Escape, Raw view, Copy and Download.
 - Everything is saved in your browser's localStorage; nothing is sent anywhere except the API you call.
 
@@ -39,5 +48,6 @@ python -m http.server 5173
 ## Keyboard
 
 - `Ctrl + Enter` — parse / send
+- `Ctrl + S` — open the Saved panel / save
 - `Enter` / `Shift + Enter` in search — next / previous match
 - `Esc` in search or filter — clear

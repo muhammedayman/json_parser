@@ -11,6 +11,10 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="logo">{ }</span><span class="brand-name">JSON Parser</span></div>
+    <button id="savedBtn" class="saved-btn" title="Save / open requests (computer folder, GitHub Gist or file)">
+      <svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d="M3 5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5zm2 0v13h14V7h-8.83l-2-2H5z"/></svg>
+      Saved <span class="saved-current" id="savedCurrent"></span>
+    </button>
     <div class="request-bar">
       <select id="method" title="HTTP method">
         <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option>
@@ -187,10 +191,84 @@
     <form method="dialog"><button class="primary">Close</button></form>
   </dialog>
 
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer" id="drawer" aria-label="Saved requests">
+    <div class="drawer-head">
+      <h3>Saved requests</h3>
+      <button class="icon" id="drawerClose" title="Close (Esc)">✕</button>
+    </div>
+
+    <nav class="tabs store-tabs" data-group="store">
+      <button class="tab" data-store="local">💻 This computer</button>
+      <button class="tab" data-store="gist">GitHub Gist</button>
+      <button class="tab" data-store="file">File</button>
+    </nav>
+
+    <div class="store-panel" data-store-panel="local">
+      <div class="unsupported" id="localUnsupported">
+        Your browser can't open local folders. Use <b>Chrome</b> or <b>Edge</b> on a desktop computer, or the <b>File</b> tab.
+      </div>
+      <div class="store-status" id="localStatus"></div>
+      <div class="store-actions">
+        <button id="localChoose">Choose folder…</button>
+        <button id="localReconnect" class="primary hidden">Allow access</button>
+      </div>
+      <p class="hint">Files are saved as <code>.json</code> in the folder you pick. Pick your Google Drive, OneDrive or Dropbox folder to sync them to the cloud.</p>
+    </div>
+
+    <div class="store-panel" data-store-panel="gist">
+      <div class="store-status" id="gistStatus"></div>
+      <div class="gist-connect" id="gistConnect">
+        <input type="password" id="gistToken" placeholder="GitHub token with the gist scope" autocomplete="off" spellcheck="false">
+        <button id="gistConnectBtn" class="primary">Connect</button>
+        <p class="hint"><a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=JSON%20Parser" target="_blank" rel="noopener">Create a token</a>
+          (classic, tick only <b>gist</b>). It is kept only in this browser and sent only to api.github.com.
+          Each request is saved as a <b>secret gist</b> in your account.</p>
+      </div>
+      <div class="store-actions hidden" id="gistConnected">
+        <button id="gistDisconnect">Disconnect</button>
+      </div>
+      <div class="open-link">
+        <input type="text" id="gistLink" placeholder="Open a gist link someone shared…" spellcheck="false" autocomplete="off">
+        <button id="gistOpen">Open</button>
+      </div>
+    </div>
+
+    <div class="store-panel" data-store-panel="file">
+      <p class="hint">Works in every browser. You can also drop a <code>.json</code> file anywhere on the page.</p>
+      <div class="store-actions">
+        <button id="fileDownload" class="primary">Download request + response</button>
+        <button id="fileOpen">Open file…</button>
+        <input type="file" id="fileInput" accept=".json,.txt,application/json,text/plain" hidden>
+      </div>
+    </div>
+
+    <div class="save-box" id="saveBox">
+      <input type="text" id="saveName" placeholder="Name" spellcheck="false" autocomplete="off">
+      <div class="save-row">
+        <button id="saveBtn" class="primary">Save</button>
+        <button id="saveAsBtn">Save as new</button>
+        <span class="spacer"></span>
+        <button class="icon" id="refreshBtn" title="Refresh list">⟳</button>
+      </div>
+    </div>
+    <div class="save-opts">
+      <label class="check"><input type="checkbox" id="optResponse"> Include response / output</label>
+      <label class="check" title="Bearer token, password and headers like Authorization, Cookie, X-Api-Key are saved empty"><input type="checkbox" id="optSecrets"> Leave out auth secrets</label>
+    </div>
+
+    <div class="list-wrap" id="listWrap">
+      <input type="text" id="listFilter" placeholder="Filter saved…" spellcheck="false" autocomplete="off">
+      <div class="saved-list" id="savedList"></div>
+    </div>
+  </aside>
+
+  <div class="drop-overlay" id="dropOverlay">Drop a .json file to open it</div>
   <div id="toast" class="toast"></div>
 
   <script src="js/parser.js"></script>
   <script src="js/jsonpath.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/storage.js"></script>
 </body>
 </html>
