@@ -334,6 +334,7 @@
 
   /* ---------- relaxed recursive-descent parser ---------- */
   function relaxedParse(src) {
+    relaxedParse.converted = 0;
     let i = 0;
     const len = src.length;
 
@@ -370,8 +371,15 @@
       if (c === '(') return array(')');
       if (c === '"' || c === "'") return string();
       if (c === '-' || c === '+' || c === '.' || (c >= '0' && c <= '9')) return number();
-      const id = identifier();
+      if (c === '<') return angleObject();
+      const start = i;
+      let id = identifier();
       if (!id) fail(`Unexpected character '${c}'`);
+      // Python string prefixes: b'..', u'..', r'..'
+      if (/^(b|u|r|br|rb)$/i.test(id) && (src[i] === "'" || src[i] === '"')) return string();
+      // dotted names: datetime.datetime, uuid.UUID, decimal.Decimal
+      while (src[i] === '.' && /[A-Za-z_]/.test(src[i + 1] || '')) { i++; id += '.' + identifier(); }
+      if (src[i] === '(') return pythonCall(id, start);
       switch (id) {
         case 'true': case 'True': return true;
         case 'false': case 'False': return false;
@@ -382,6 +390,81 @@
       i -= id.length;
       return fail(`Unexpected token '${id}'`);
     }
+    /* ----- Python repr values ----- */
+    // <django.db.models.base.ModelState at 0x27b311bcc80>  ->  the text itself
+    function angleObject() {
+      const start = i;
+      let depth = 0;
+      for (; i < len; i++) {
+        const c = src[i];
+        if (c === '<') depth++;
+        else if (c === '>' && --depth === 0) { i++; relaxedParse.converted++; return src.slice(start, i); }
+        else if (c === '\n') break;
+      }
+      i = start;
+      return fail("Unclosed '<'");
+    }
+    function splitArgs(a) {
+      const out = [];
+      let depth = 0, q = null, cur = '';
+      for (let k = 0; k < a.length; k++) {
+        const c = a[k];
+        if (q) { cur += c; if (c === '\\') { cur += a[++k] || ''; continue; } if (c === q) q = null; continue; }
+        if (c === "'" || c === '"') { q = c; cur += c; continue; }
+        if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') depth--;
+        if (c === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+        cur += c;
+      }
+      if (cur.trim()) out.push(cur.trim());
+      return out;
+    }
+    const unq = (v) => (/^[bur]*(['"])[\s\S]*\1$/i.test(v) ? v.replace(/^[bur]*(['"])([\s\S]*)\1$/i, '$2') : v);
+    // datetime.datetime(2023, 5, 4, 11, 54, 14, 378864, tzinfo=datetime.timezone.utc)  ->  "2023-05-04T11:54:14.378864+00:00"
+    function interpretCall(name, args, raw) {
+      const parts = splitArgs(args);
+      const pos = parts.filter((p) => !/^[A-Za-z_]\w*\s*=/.test(p));
+      const kw = {};
+      parts.filter((p) => /^[A-Za-z_]\w*\s*=/.test(p)).forEach((p) => { const k = p.indexOf('='); kw[p.slice(0, k).trim()] = p.slice(k + 1).trim(); });
+      const ints = pos.map((p) => (/^-?\d+$/.test(p) ? +p : NaN));
+      const p2 = (n) => String(n).padStart(2, '0');
+      const last = name.split('.').pop();
+      if (last === 'datetime' && ints.length >= 3 && ints.every((n) => !isNaN(n))) {
+        const [y, mo, d, h = 0, mi = 0, se = 0, us = 0] = ints;
+        let out = `${String(y).padStart(4, '0')}-${p2(mo)}-${p2(d)}T${p2(h)}:${p2(mi)}:${p2(se)}` + (us ? '.' + String(us).padStart(6, '0') : '');
+        const tz = kw.tzinfo || pos[7] || '';
+        if (/utc/i.test(tz)) out += '+00:00';
+        else {
+          const m = /timedelta\(\s*(?:seconds\s*=\s*)?(-?\d+)/.exec(tz);
+          if (m) { const sec = +m[1]; const sg = sec < 0 ? '-' : '+'; const a = Math.abs(sec); out += `${sg}${p2(Math.floor(a / 3600))}:${p2(Math.floor((a % 3600) / 60))}`; }
+        }
+        return out;
+      }
+      if (last === 'date' && ints.length === 3 && ints.every((n) => !isNaN(n))) return `${String(ints[0]).padStart(4, '0')}-${p2(ints[1])}-${p2(ints[2])}`;
+      if (last === 'time' && ints.length >= 2 && ints.every((n) => !isNaN(n))) {
+        const [h, mi, se = 0, us = 0] = ints;
+        return `${p2(h)}:${p2(mi)}:${p2(se)}` + (us ? '.' + String(us).padStart(6, '0') : '');
+      }
+      if ((last === 'Decimal' || last === 'UUID' || last === 'ObjectId') && pos.length === 1) return unq(pos[0]);
+      return raw;
+    }
+    function pythonCall(name, start) {
+      let depth = 0, q = null, j = i;
+      for (; j < len; j++) {
+        const c = src[j];
+        if (q) { if (c === '\\') { j++; continue; } if (c === q) q = null; continue; }
+        if (c === '"' || c === "'") q = c;
+        else if (c === '(') depth++;
+        else if (c === ')' && --depth === 0) break;
+      }
+      if (j >= len) { i = start; fail(`Unclosed '(' after ${name}`); }
+      const args = src.slice(i + 1, j);
+      const raw = src.slice(start, j + 1);
+      i = j + 1;
+      relaxedParse.converted++;
+      return interpretCall(name, args, raw);
+    }
+
     function object() {
       i++;
       const obj = {};
@@ -607,6 +690,7 @@
       try {
         const v = relaxedParse(s);
         fixes.push('Accepted relaxed syntax (single quotes / Python literals / comments / trailing commas)');
+        if (relaxedParse.converted) fixes.push(`⚠ Converted ${relaxedParse.converted} Python value${relaxedParse.converted === 1 ? '' : 's'} (objects like <…>, datetime(…), Decimal(…)) to text`);
         return finish(v, fixes, opts);
       } catch (e) {
         // Some engines give no position (or echo the whole input); use the relaxed parser's location instead.
