@@ -1565,7 +1565,100 @@
   window.addEventListener('beforeunload', writeDiffState);
   window.addEventListener('pagehide', writeDiffState);
 
+  /* ================= Load from Page 1 & Page 2 ================= */
+  function readPageSnapshot(pageNum) {
+    let live = null;
+    try { live = JSON.parse(sessionStorage.getItem('json-parser-live-' + pageNum)); } catch (e) { /* ignore */ }
+    if (live) {
+      const obj = {
+        method: live.method || 'GET',
+        url: live.url || '',
+        input: live.input || '',
+        params: live.params || [],
+        headers: live.headers || [],
+        auth: live.auth || {},
+        nested: live.nested !== false,
+        jsonpath: live.jsonpath || '',
+      };
+      if (live.hasData && live.data !== undefined) {
+        obj.lastResult = {
+          status: live.meta && live.meta.status ? live.meta.status : { label: 'Page ' + pageNum, cls: 'ok' },
+          ms: live.meta ? live.meta.ms : null,
+          bytes: live.meta ? live.meta.bytes : null,
+          source: (live.meta && live.meta.source) || ('Page ' + pageNum),
+          resHeaders: live.resHeaders || [],
+          json: live.data,
+        };
+      } else if (live.text != null) {
+        obj.lastResult = {
+          status: live.meta && live.meta.status ? live.meta.status : { label: 'Page ' + pageNum, cls: 'warn' },
+          ms: live.meta ? live.meta.ms : null,
+          bytes: live.meta ? live.meta.bytes : null,
+          source: (live.meta && live.meta.source) || ('Page ' + pageNum),
+          resHeaders: live.resHeaders || [],
+          text: live.text,
+        };
+      }
+      return obj;
+    }
+
+    const lsKey = pageNum === '1' ? 'json-parser-state-v1' : 'json-parser-page2-v1';
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(lsKey)); } catch (e) { /* ignore */ }
+    if (!raw || raw.remember === false) return null;
+    const obj = {
+      method: raw.method || 'GET',
+      url: raw.url || '',
+      input: raw.input || '',
+      params: raw.params || [],
+      headers: raw.headers || [],
+      auth: raw.auth || {},
+      nested: raw.nested !== false,
+      jsonpath: raw.jsonpath || '',
+    };
+    if (raw.lastResponse && (raw.lastResponse.json !== undefined || raw.lastResponse.text != null)) {
+      obj.lastResult = {
+        status: raw.lastResponse.status,
+        ms: raw.lastResponse.timeMs,
+        bytes: raw.lastResponse.size,
+        source: raw.lastResponse.source,
+        resHeaders: raw.lastResponse.headers || [],
+        json: raw.lastResponse.json,
+        text: raw.lastResponse.text,
+      };
+    }
+    return obj;
+  }
+
+  function loadFromPages(collapseInputs) {
+    const p1 = readPageSnapshot('1');
+    const p2 = readPageSnapshot('2');
+    if (!p1 && !p2) {
+      toast('Nothing found on Page 1 or Page 2 yet');
+      return false;
+    }
+    sideA.importState(p1 || { method: 'GET', url: '', input: '', params: [], headers: [] });
+    sideB.importState(p2 || { method: 'GET', url: '', input: '', params: [], headers: [] });
+    if (collapseInputs) {
+      diffState.inputsCollapsed = true;
+      diffEl.inputsPane.classList.add('collapsed');
+      diffEl.toggleInputsBtn.textContent = '▼ Show inputs';
+    }
+    recomputeDiff();
+    writeDiffState();
+    return true;
+  }
+
+  const loadPagesBtn = $('#loadPagesBtn');
+  if (loadPagesBtn) {
+    loadPagesBtn.addEventListener('click', () => {
+      if (loadFromPages(false)) toast('Loaded Page 1 (Side A) & Page 2 (Side B)');
+    });
+  }
+
   /* ================= Init ================= */
   loadDiffState();
+  const fromPages = typeof location !== 'undefined' && /[?&]from=pages\b/.test(location.search || '');
+  if (fromPages) loadFromPages(true);
   recomputeDiff();
 })();

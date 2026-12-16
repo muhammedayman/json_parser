@@ -224,12 +224,13 @@
     optResponse: $('#optResponse'), optSecrets: $('#optSecrets'), optAll: $('#optAll'),
   };
   let items = [];
+  const CURRENT_KEY = 'json-parser-current' + (document.body && document.body.dataset && document.body.dataset.page && document.body.dataset.page !== '1' ? '-' + document.body.dataset.page : '');
   let current = null; // { store, id, name } — the saved item now loaded in the editor
-  try { current = JSON.parse(sessionStorage.getItem('json-parser-current')) || null; } catch (e) { current = null; }
+  try { current = JSON.parse(sessionStorage.getItem(CURRENT_KEY)) || null; } catch (e) { current = null; }
 
   function setCurrent(c) {
     current = c;
-    try { sessionStorage.setItem('json-parser-current', JSON.stringify(c)); } catch (e) { /* ignore */ }
+    try { sessionStorage.setItem(CURRENT_KEY, JSON.stringify(c)); } catch (e) { /* ignore */ }
     ui.current.textContent = c ? c.name : '';
     ui.current.title = c ? c.name : '';
   }

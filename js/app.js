@@ -3,7 +3,9 @@
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
-  const STORAGE_KEY = 'json-parser-state-v1';
+  const PAGE_ID = (document.body && document.body.dataset && document.body.dataset.page) || '1';
+  const STORAGE_KEY = (document.body && document.body.dataset && document.body.dataset.storageKey) || 'json-parser-state-v1';
+  const LIVE_KEY = 'json-parser-live-' + PAGE_ID;
   const SAMPLE = `'{"body": {"status": "error", "message": "BIGBUS_WEBHOOK_SECRET is not configured"}, "status_code": 401, "passengers": "[{\\"type\\": \\"CHILD\\", \\"age\\": 7}, {\\"type\\": \\"ADULT\\", \\"age\\": 34}]"}'`;
   const CHUNK = 500;          // children rendered per batch
   const AUTO_EXPAND_LIMIT = 4000; // expand everything when the document is smaller than this
@@ -447,6 +449,7 @@
     el.raw.textContent = '';
     el.jpStatus.textContent = '';
     clearSearchUI();
+    writeLiveSession();
   }
   /* text that was cut away to get valid JSON */
   const removedEl = { box: $('#removedBox'), body: $('#removedBody'), count: $('#removedCount'), toggle: $('#removedToggle') };
@@ -532,6 +535,7 @@
     $('.text-body', el.tree).textContent = text;
     el.raw.textContent = text;
     state.lastText = text;
+    writeLiveSession();
   }
   function setMarks(m) {
     state.marks = m ? { open: new Set(m.open), close: new Set(m.close), keys: new Set(m.keys), str: new Set(m.str) } : null;
@@ -552,6 +556,7 @@
     el.raw.innerHTML = pretty.length > 3e6 ? escapeHtml(pretty) : highlightJson(pretty);
     if (el.search.value.trim()) runSearch(false);
     else clearSearchUI();
+    writeLiveSession();
   }
   function highlightJson(str) {
     return escapeHtml(str).replace(
@@ -1027,8 +1032,34 @@
     }
     for (const drop of [null, 'lastResponse', 'input']) {
       if (drop) delete s[drop];
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); return; } catch (e) { /* too big: drop the largest part */ }
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); break; } catch (e) { /* too big: drop the largest part */ }
     }
+    writeLiveSession();
+  }
+
+  function writeLiveSession() {
+    const live = {
+      page: PAGE_ID,
+      method: el.method.value,
+      url: el.url.value,
+      input: el.input.value,
+      params: state.params,
+      headers: state.headers,
+      auth: { type: el.authType.value, token: el.authToken.value, user: el.authUser.value, pass: el.authPass.value },
+      nested: el.nested.checked,
+      jsonpath: el.jsonpath.value,
+      hasData: state.hasData,
+      filtered: state.filtered,
+      resHeaders: state.resHeaders,
+      meta: state.lastMeta || null,
+    };
+    if (state.hasData) {
+      live.data = state.data;
+      live.view = state.view;
+    } else if (state.lastText != null) {
+      live.text = state.lastText;
+    }
+    try { sessionStorage.setItem(LIVE_KEY, JSON.stringify(live)); } catch (e) { /* ignore quota */ }
   }
 
   function loadState() {
@@ -1061,6 +1092,16 @@
       ? 'Your input and last result will be kept in this browser'
       : 'Not kept any more — the page will open empty next time');
   });
+  window.addEventListener('beforeunload', writeState);
+  window.addEventListener('pagehide', writeState);
+  const compareBtn = $('#compareBtn');
+  if (compareBtn) {
+    compareBtn.addEventListener('click', () => {
+      if (!hasUrl() && el.input.value.trim() && !state.hasData) parseInput();
+      writeState();
+      location.href = 'diff.html?from=pages';
+    });
+  }
 
   /* ================= snapshot API (used by storage.js) ================= */
   const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-webhook-secret)$/i;

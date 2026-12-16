@@ -96,6 +96,12 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 .mode-link:hover { color: var(--text); }
 .mode-link.active { background: var(--accent); color: #fff; font-weight: 600; }
+.compare-btn {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  background: rgba(139, 92, 246, .16); border-color: rgba(139, 92, 246, .55);
+  color: var(--accent-2); font-weight: 600;
+}
+.compare-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 .logo {
   font-family: var(--mono);
   background: linear-gradient(135deg, var(--accent), #ec4899);
