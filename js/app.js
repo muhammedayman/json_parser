@@ -636,7 +636,9 @@
         const ADDED_OPEN = `Added '${o}' — it was missing in the input`;
         const ADDED_CLOSE = `Added '${c}' — it was missing in the input`;
         line.appendChild(fixed('open', span(bc, o), ADDED_OPEN));
-        line.appendChild(span('summary', `↔ ${size} ↦`));
+        const sumEl = span('summary', '');
+        sumEl.dataset.summary = `↔ ${size} ↦`;
+        line.appendChild(sumEl);
         line.appendChild(fixed('close', span(bc + ' close-inline', c), ADDED_CLOSE));
         if (!isLast) line.appendChild(span('comma inline-comma', ','));
         line.appendChild(span('meta', isArr ? `${size} item${size === 1 ? '' : 's'}` : `${size} key${size === 1 ? '' : 's'}`));
@@ -785,6 +787,108 @@
       tools.classList.add('show');
     });
     root.addEventListener('mouseleave', () => tools.classList.remove('show'));
+
+    function selectedLineText(line, range) {
+      let out = '';
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT, {
+        acceptNode(tn) {
+          const p = tn.parentElement;
+          if (!p || p.closest('.tog, .summary, .meta, .cut-mark, .line-tools')) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      let tn;
+      while ((tn = walker.nextNode())) {
+        if (!range.intersectsNode(tn)) continue;
+        const start = tn === range.startContainer ? range.startOffset : 0;
+        const end = tn === range.endContainer ? range.endOffset : tn.nodeValue.length;
+        if (end > start) out += tn.nodeValue.slice(start, end);
+      }
+      return out;
+    }
+
+    function collapsedTriggerTouched(node, range) {
+      if (!node.classList.contains('container') || !node.classList.contains('collapsed') || !node._size) return false;
+      const line = node.firstElementChild;
+      if (!line || !range.intersectsNode(line)) return false;
+      const openBr = line.querySelector(':scope > .br:not(.close-inline)');
+      const sum = line.querySelector(':scope > .summary');
+      const closeBr = line.querySelector(':scope > .close-inline');
+      return (openBr && range.intersectsNode(openBr))
+        || (sum && range.intersectsNode(sum))
+        || (closeBr && range.intersectsNode(closeBr));
+    }
+
+    function minSelectedDepth(node, range) {
+      if (!range.intersectsNode(node)) return Infinity;
+      const line = node.firstElementChild;
+      let min = Infinity;
+      if (line && range.intersectsNode(line) && selectedLineText(line, range)) min = Math.min(min, node._depth);
+      if (collapsedTriggerTouched(node, range)) min = Math.min(min, node._depth);
+      if (node._children && !node.classList.contains('collapsed') && range.intersectsNode(node._children)) {
+        for (const ch of node._children.children) {
+          if (ch.classList && ch.classList.contains('node')) min = Math.min(min, minSelectedDepth(ch, range));
+        }
+      }
+      return min;
+    }
+
+    function collectSelectionLines(node, range, baseDepth, lines) {
+      if (!range.intersectsNode(node)) return;
+      const line = node.firstElementChild;
+      if (collapsedTriggerTouched(node, range)) {
+        const keyEl = line.querySelector(':scope > .key');
+        const includeKey = !!(keyEl && range.intersectsNode(keyEl) && selectedLineText(keyEl, range));
+        const k = node._path.length ? node._path[node._path.length - 1] : null;
+        const commaEl = line.querySelector(':scope > .inline-comma');
+        const includeComma = !!(commaEl && range.intersectsNode(commaEl) && selectedLineText(commaEl, range));
+        const indent = '  '.repeat(Math.max(0, node._depth - baseDepth));
+        let json = stringify(node._value, 2);
+        if (indent) json = json.split('\n').map((l, i) => (i === 0 ? l : indent + l)).join('\n');
+        const prefix = includeKey && typeof k === 'string' ? JSON.stringify(k) + ': ' : '';
+        lines.push({ text: indent + prefix + json + (includeComma ? ',' : ''), singleNoKeyComma: !includeKey && includeComma });
+        return;
+      }
+      if (line && range.intersectsNode(line)) {
+        const txt = selectedLineText(line, range);
+        if (txt) {
+          const indent = '  '.repeat(Math.max(0, node._depth - baseDepth));
+          lines.push({ text: indent + txt });
+        }
+      }
+      if (node._children && range.intersectsNode(node._children)) {
+        for (const ch of node._children.children) {
+          if (ch.classList && ch.classList.contains('node')) collectSelectionLines(ch, range, baseDepth, lines);
+        }
+      }
+      const closeLine = node.lastElementChild;
+      if (closeLine && closeLine !== line && closeLine.classList.contains('close') && range.intersectsNode(closeLine)) {
+        const txt = selectedLineText(closeLine, range);
+        if (txt) {
+          const indent = '  '.repeat(Math.max(0, node._depth - baseDepth));
+          lines.push({ text: indent + txt });
+        }
+      }
+    }
+
+    root.addEventListener('copy', (e) => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+      const range = sel.getRangeAt(0);
+      if (!range.intersectsNode(root)) return;
+      const collapsedNodes = $$('.node.container.collapsed', root);
+      if (!collapsedNodes.some((n) => collapsedTriggerTouched(n, range))) return;
+      const rootNode = nodeMap.get('[]');
+      if (!rootNode) return;
+      const baseDepth = minSelectedDepth(rootNode, range);
+      if (!Number.isFinite(baseDepth)) return;
+      const lines = [];
+      collectSelectionLines(rootNode, range, baseDepth, lines);
+      if (!lines.length) return;
+      if (lines.length === 1 && lines[0].singleNoKeyComma) lines[0].text = lines[0].text.replace(/,$/, '');
+      e.clipboardData.setData('text/plain', lines.map((l) => l.text).join('\n'));
+      e.preventDefault();
+    });
     tools.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || !toolsNode) return;

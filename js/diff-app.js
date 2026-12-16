@@ -643,7 +643,7 @@
         content.innerHTML = keyHtml(node.key) +
           `<span class="${bc}">${o}</span>` +
           (kidsLen > 0
-            ? `<span class="summary">↔ ${totalSize} ↦</span><span class="${bc} close-inline">${c}</span>${comma}<span class="d-meta">${metaTxt}</span>`
+            ? `<span class="summary" data-summary="↔ ${totalSize} ↦"></span><span class="${bc} close-inline">${c}</span>${comma}<span class="d-meta">${metaTxt}</span>`
             : `<span class="${bc}">${c}</span>${comma}`);
       } else {
         const comma = !isLast ? '<span class="comma">,</span>' : '';
@@ -706,7 +706,7 @@
         content.innerHTML = keyHtml(node.key) +
           `<span class="${bc}">${o}</span>` +
           (kidsLen > 0
-            ? `<span class="summary">↔ ${totalSize} ↦</span><span class="${bc} close-inline">${c}</span>${comma}<span class="d-meta">${metaTxt}</span>`
+            ? `<span class="summary" data-summary="↔ ${totalSize} ↦"></span><span class="${bc} close-inline">${c}</span>${comma}<span class="d-meta">${metaTxt}</span>`
             : `<span class="${bc}">${c}</span>${comma}`);
       } else if (node.status === 'changed') {
         content.innerHTML = keyHtml(node.key) +
@@ -896,6 +896,115 @@
       tools.classList.add('show');
     });
     root.addEventListener('mouseleave', () => tools.classList.remove('show'));
+
+    function diffCellScope(elNode, sideKind) {
+      if (currentMode !== 'sbs') return elNode._row;
+      return elNode._row ? elNode._row.querySelector('.d-cell.' + sideKind) : null;
+    }
+
+    function selectedContentText(scope, range) {
+      if (!scope) return '';
+      let out = '';
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+        acceptNode(tn) {
+          const p = tn.parentElement;
+          if (!p || p.closest('.d-gutter, .d-tog, .summary, .d-meta, .diff-tools')) return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      let tn;
+      while ((tn = walker.nextNode())) {
+        if (!range.intersectsNode(tn)) continue;
+        const start = tn === range.startContainer ? range.startOffset : 0;
+        const end = tn === range.endContainer ? range.endOffset : tn.nodeValue.length;
+        if (end > start) out += tn.nodeValue.slice(start, end);
+      }
+      return out;
+    }
+
+    function diffCollapsedTouched(elNode, sideKind, range) {
+      if (!elNode._kids || !elNode._kids.length || !elNode.classList.contains('collapsed')) return false;
+      const scope = diffCellScope(elNode, sideKind);
+      if (!scope || !range.intersectsNode(scope)) return false;
+      const openBr = scope.querySelector('.d-content > .br:not(.close-inline)');
+      const sum = scope.querySelector('.d-content > .summary');
+      const closeBr = scope.querySelector('.d-content > .close-inline');
+      return (openBr && range.intersectsNode(openBr))
+        || (sum && range.intersectsNode(sum))
+        || (closeBr && range.intersectsNode(closeBr));
+    }
+
+    function minDiffDepth(elNode, sideKind, range) {
+      if (!range.intersectsNode(elNode)) return Infinity;
+      const scope = diffCellScope(elNode, sideKind);
+      let min = Infinity;
+      if ((scope && range.intersectsNode(scope) && selectedContentText(scope, range)) || diffCollapsedTouched(elNode, sideKind, range)) {
+        min = Math.min(min, elNode._depth);
+      }
+      if (elNode._children && !elNode.classList.contains('collapsed') && range.intersectsNode(elNode._children)) {
+        for (const ch of elNode._children.children) {
+          if (ch.classList && ch.classList.contains('d-node')) min = Math.min(min, minDiffDepth(ch, sideKind, range));
+        }
+      }
+      return min;
+    }
+
+    function collectDiffLines(elNode, sideKind, range, baseDepth, lines) {
+      if (!range.intersectsNode(elNode)) return;
+      const d = elNode._diff;
+      const scope = diffCellScope(elNode, sideKind);
+      if (diffCollapsedTouched(elNode, sideKind, range)) {
+        const val = currentMode === 'sbs'
+          ? (sideKind === 'left' ? d.valA : d.valB)
+          : (d.valB !== undefined ? d.valB : d.valA);
+        const keyEl = scope.querySelector('.d-content > .key');
+        const includeKey = !!(keyEl && range.intersectsNode(keyEl) && selectedContentText(keyEl, range));
+        const commaEl = scope.querySelector('.d-content > .comma');
+        const includeComma = !!(commaEl && range.intersectsNode(commaEl) && selectedContentText(commaEl, range));
+        const indent = '  '.repeat(Math.max(0, elNode._depth - baseDepth));
+        let json = stringify(val, 2);
+        if (indent) json = json.split('\n').map((l, i) => (i === 0 ? l : indent + l)).join('\n');
+        const prefix = includeKey && typeof d.key === 'string' ? JSON.stringify(d.key) + ': ' : '';
+        lines.push({ text: indent + prefix + json + (includeComma ? ',' : ''), singleNoKeyComma: !includeKey && includeComma });
+        return;
+      }
+      if (scope && range.intersectsNode(scope)) {
+        const txt = selectedContentText(scope, range);
+        if (txt) lines.push({ text: '  '.repeat(Math.max(0, elNode._depth - baseDepth)) + txt });
+      }
+      if (elNode._children && range.intersectsNode(elNode._children)) {
+        for (const ch of elNode._children.children) {
+          if (ch.classList && ch.classList.contains('d-node')) collectDiffLines(ch, sideKind, range, baseDepth, lines);
+        }
+      }
+      const closeRow = elNode.lastElementChild;
+      if (closeRow && closeRow.classList.contains('d-close') && range.intersectsNode(closeRow)) {
+        const closeScope = currentMode === 'sbs' ? closeRow.querySelector('.d-cell.' + sideKind) : closeRow;
+        const txt = selectedContentText(closeScope, range);
+        if (txt) lines.push({ text: '  '.repeat(Math.max(0, elNode._depth - baseDepth)) + txt });
+      }
+    }
+
+    root.addEventListener('copy', (e) => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+      const range = sel.getRangeAt(0);
+      if (!range.intersectsNode(root)) return;
+      const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+      const startCell = startEl && startEl.closest('.d-cell');
+      const sideKind = currentMode === 'sbs' && startCell && startCell.classList.contains('right') ? 'right' : 'left';
+      if (!$$('.d-node.collapsed', root).some((n) => diffCollapsedTouched(n, sideKind, range))) return;
+      const rootNode = nodeMap.get('[]');
+      if (!rootNode) return;
+      const baseDepth = minDiffDepth(rootNode, sideKind, range);
+      if (!Number.isFinite(baseDepth)) return;
+      const lines = [];
+      collectDiffLines(rootNode, sideKind, range, baseDepth, lines);
+      if (!lines.length) return;
+      if (lines.length === 1 && lines[0].singleNoKeyComma) lines[0].text = lines[0].text.replace(/,$/, '');
+      e.clipboardData.setData('text/plain', lines.map((l) => l.text).join('\n'));
+      e.preventDefault();
+    });
 
     tools.addEventListener('click', (e) => {
       const b = e.target.closest('button');
