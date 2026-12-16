@@ -101,6 +101,51 @@
     return path && path.length ? JSONPath.formatPath(path) : '$';
   }
 
+  /* ================= Diff UI State & Elements ================= */
+  const diffEl = {
+    inputsPane: $('#inputsPane'),
+    toggleInputsBtn: $('#toggleInputsBtn'),
+    runBothBtn: $('#runBothBtn'),
+    cloneABBtn: $('#cloneABBtn'),
+    swapABBtn: $('#swapABBtn'),
+    diffSampleBtn: $('#diffSampleBtn'),
+    remember: $('#rememberDiffToggle'),
+    summary: $('#diffSummary'),
+    changesCount: $('#changesCount'),
+    search: $('#diffSearch'),
+    searchCount: $('#diffSearchCount'),
+    onlyDiffs: $('#onlyDiffsToggle'),
+    sortKeys: $('#sortKeysToggle'),
+    viewport: $('#diffViewport'),
+    sbsHeader: $('#sbsHeader'),
+    sbsSubA: $('#sbsSubA'),
+    sbsSubB: $('#sbsSubB'),
+    tree: $('#diffTree'),
+    changesWrap: $('#changesWrap'),
+    pathDisplay: $('#diffPathDisplay'),
+  };
+
+  const diffState = {
+    viewMode: 'sbs',       // 'sbs' | 'unified' | 'changes'
+    statusFilter: 'all',   // 'all' | 'changed' | 'added' | 'removed' | 'same'
+    result: null,          // { tree, stats, changes }
+    inputsCollapsed: false,
+  };
+
+  let sideA = null;
+  let sideB = null;
+
+  function updateBothButtonLabel() {
+    const busy = !!((sideA && sideA.controller) || (sideB && sideB.controller));
+    if (busy) {
+      diffEl.runBothBtn.textContent = 'Running…';
+      return;
+    }
+    const aUrl = !!(sideA && sideA.hasUrl());
+    const bUrl = !!(sideB && sideB.hasUrl());
+    diffEl.runBothBtn.textContent = (aUrl || bUrl) ? 'Send / Compare Both' : 'Compare Both';
+  }
+
   /* ================= Side Controller (A / B) ================= */
   function createSide(name, container, onResultChanged, onStateChanged) {
     const tpl = $('#sideTemplate').content.cloneNode(true);
@@ -306,19 +351,37 @@
       kvChanged();
     }));
     $$('[data-sbulk]', container).forEach((b) => b.addEventListener('click', () => toggleBulk(b.dataset.sbulk)));
+    function parseBulkText(text) {
+      return text.split('\n').map((line) => {
+        let t = line.trim();
+        if (!t) return null;
+        let on = true;
+        if (t.startsWith('//')) { on = false; t = t.slice(2).trim(); }
+        const i = t.indexOf(':');
+        return i < 0 ? { on, key: t, value: '' } : { on, key: t.slice(0, i).trim(), value: t.slice(i + 1).trim() };
+      }).filter(Boolean);
+    }
+    function syncBulkIfOpen(kind) {
+      const panel = $(`[data-spanel="${kind}"]`, container);
+      if (panel && panel.classList.contains('bulk-on')) {
+        side[kind] = parseBulkText(ref[kind + 'Bulk'].value);
+        ref.paramsCount.textContent = side.params.filter((p) => p.on && p.key.trim()).length;
+        ref.headersCount.textContent = side.headers.filter((h) => h.on && h.key.trim()).length;
+        updateUrlPreview();
+      }
+    }
+    ['params', 'headers'].forEach((kind) => {
+      ref[kind + 'Bulk'].addEventListener('input', () => {
+        syncBulkIfOpen(kind);
+        onStateChanged();
+      });
+    });
     function toggleBulk(kind) {
       const panel = $(`[data-spanel="${kind}"]`, container);
       const ta = ref[kind + 'Bulk'];
       const btn = $(`[data-sbulk="${kind}"]`, container);
       if (panel.classList.contains('bulk-on')) {
-        side[kind] = ta.value.split('\n').map((line) => {
-          let t = line.trim();
-          if (!t) return null;
-          let on = true;
-          if (t.startsWith('//')) { on = false; t = t.slice(2).trim(); }
-          const i = t.indexOf(':');
-          return i < 0 ? { on, key: t, value: '' } : { on, key: t.slice(0, i).trim(), value: t.slice(i + 1).trim() };
-        }).filter(Boolean);
+        side[kind] = parseBulkText(ta.value);
         panel.classList.remove('bulk-on');
         btn.textContent = 'Bulk edit';
         renderKV(kind);
@@ -486,6 +549,8 @@
     }
 
     async function sendRequest() {
+      syncBulkIfOpen('params');
+      syncBulkIfOpen('headers');
       let url;
       try { url = buildUrl(); new URL(url); } catch (e) {
         toast(`Side ${name}: URL is not valid`);
@@ -544,7 +609,7 @@
         else if (r.ok) showData(r.value);
         else showText(out, res.headers.get('content-type'));
         if (notice) toast(`Side ${name}: ${notice}`);
-        onStateChanged();
+        writeDiffState();
       } catch (e) {
         if (e.name === 'AbortError') {
           side.errorMsg = 'Cancelled';
@@ -570,6 +635,8 @@
 
     /* ---- import / export state ---- */
     function exportState(includeResult = true) {
+      syncBulkIfOpen('params');
+      syncBulkIfOpen('headers');
       const out = {
         method: ref.method.value,
         url: ref.url.value,
@@ -697,7 +764,7 @@
         };
       }
       importState(stateObj);
-      onStateChanged();
+      writeDiffState();
       toast(`Imported Parser state into Side ${name}`);
     });
 
@@ -723,50 +790,9 @@
     return side;
   }
 
-  /* ================= Diff UI State & Elements ================= */
-  const diffEl = {
-    inputsPane: $('#inputsPane'),
-    toggleInputsBtn: $('#toggleInputsBtn'),
-    runBothBtn: $('#runBothBtn'),
-    cloneABBtn: $('#cloneABBtn'),
-    swapABBtn: $('#swapABBtn'),
-    diffSampleBtn: $('#diffSampleBtn'),
-    remember: $('#rememberDiffToggle'),
-    summary: $('#diffSummary'),
-    changesCount: $('#changesCount'),
-    search: $('#diffSearch'),
-    searchCount: $('#diffSearchCount'),
-    onlyDiffs: $('#onlyDiffsToggle'),
-    sortKeys: $('#sortKeysToggle'),
-    viewport: $('#diffViewport'),
-    sbsHeader: $('#sbsHeader'),
-    sbsSubA: $('#sbsSubA'),
-    sbsSubB: $('#sbsSubB'),
-    tree: $('#diffTree'),
-    changesWrap: $('#changesWrap'),
-    pathDisplay: $('#diffPathDisplay'),
-  };
-
-  const diffState = {
-    viewMode: 'sbs',       // 'sbs' | 'unified' | 'changes'
-    statusFilter: 'all',   // 'all' | 'changed' | 'added' | 'removed' | 'same'
-    result: null,          // { tree, stats, changes }
-    inputsCollapsed: false,
-  };
-
-  const sideA = createSide('A', $('#sideA'), scheduleDiff, saveDiffState);
-  const sideB = createSide('B', $('#sideB'), scheduleDiff, saveDiffState);
-
-  function updateBothButtonLabel() {
-    const busy = !!(sideA.controller || sideB.controller);
-    if (busy) {
-      diffEl.runBothBtn.textContent = 'Running…';
-      return;
-    }
-    const aUrl = sideA.hasUrl();
-    const bUrl = sideB.hasUrl();
-    diffEl.runBothBtn.textContent = (aUrl || bUrl) ? 'Send / Compare Both' : 'Compare Both';
-  }
+  sideA = createSide('A', $('#sideA'), scheduleDiff, saveDiffState);
+  sideB = createSide('B', $('#sideB'), scheduleDiff, saveDiffState);
+  updateBothButtonLabel();
 
   async function runBoth() {
     await Promise.allSettled([sideA.run(), sideB.run()]);
@@ -783,7 +809,7 @@
   diffEl.cloneABBtn.addEventListener('click', () => {
     const snapA = sideA.exportState(false);
     sideB.importState(snapA, { restoreResult: false });
-    saveDiffState();
+    writeDiffState();
     toast('Cloned Side A settings & input into Side B');
   });
 
@@ -793,7 +819,7 @@
     sideA.importState(snapB, { restoreResult: true });
     sideB.importState(snapA, { restoreResult: true });
     recomputeDiff();
-    saveDiffState();
+    writeDiffState();
     toast('Swapped Side A and Side B');
   });
 
@@ -801,7 +827,7 @@
     sideA.importState({ method: 'GET', url: '', input: SAMPLE_A, params: [], headers: [], nested: true, jsonpath: '' }, { restoreResult: false });
     sideB.importState({ method: 'GET', url: '', input: SAMPLE_B, params: [], headers: [], nested: true, jsonpath: '' }, { restoreResult: false });
     recomputeDiff();
-    saveDiffState();
+    writeDiffState();
     toast('Loaded sample JSON comparison');
   });
 
@@ -1536,6 +1562,8 @@
       ? 'Your inputs and results will be kept in this browser'
       : 'Not kept any more — the page will open empty next time');
   });
+  window.addEventListener('beforeunload', writeDiffState);
+  window.addEventListener('pagehide', writeDiffState);
 
   /* ================= Init ================= */
   loadDiffState();
