@@ -434,8 +434,8 @@
     sp.classList.add('dragging');
     const rect = $('#diffWorkspace').getBoundingClientRect();
     const move = (ev) => {
-      const pct = Math.min(72, Math.max(18, ((ev.clientY - rect.top) / rect.height) * 100));
-      document.documentElement.style.setProperty('--top-h', pct + '%');
+      const px = Math.min(window.innerHeight * 0.75, Math.max(160, ev.clientY - rect.top));
+      document.documentElement.style.setProperty('--top-h', Math.round(px) + 'px');
     };
     const up = () => {
       sp.classList.remove('dragging');
@@ -861,6 +861,7 @@
       $$('.d-node', root).forEach((n) => { if (n !== r && n._kids) collapse(n); });
       expand(r);
       root.scrollTop = 0;
+      if (typeof window.scrollTo === 'function') window.scrollTo({ top: 0 });
     }
 
     root.addEventListener('click', (e) => {

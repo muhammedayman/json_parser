@@ -1,6 +1,6 @@
 /* ---------- Diff Page Layout ---------- */
 :root {
-  --top-h: 42%;
+  --top-h: 42vh;
   --side-left: 50%;
   --diff-add-bg: rgba(34, 197, 94, .12);
   --diff-add-border: rgba(34, 197, 94, .55);
@@ -9,6 +9,24 @@
   --diff-chg-bg: rgba(245, 158, 11, .11);
   --diff-chg-border: rgba(245, 158, 11, .55);
   --diff-ghost-bg: rgba(255, 255, 255, .02);
+}
+
+html:has(> body.diff-page) {
+  height: auto;
+  min-height: 100%;
+}
+
+body.diff-page {
+  height: auto;
+  min-height: 100vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+body.diff-page > .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
 }
 
 .diff-top-actions {
@@ -21,10 +39,9 @@
 }
 
 .diff-workspace {
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 /* ---------- Upper Inputs Area ---------- */
@@ -201,10 +218,9 @@
 
 /* ---------- Lower Diff Area ---------- */
 .diff-pane {
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  min-height: 0;
   background: var(--panel);
 }
 
@@ -274,10 +290,9 @@
 
 /* ---------- Diff Viewport ---------- */
 .diff-viewport {
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  min-height: 0;
   background: var(--bg);
 }
 
@@ -318,8 +333,9 @@
 }
 
 .diff-tree {
-  flex: 1;
-  overflow: auto;
+  flex: 1 0 auto;
+  overflow-x: auto;
+  overflow-y: visible;
   position: relative;
   padding: 6px 0 36px;
   font: 12.5px/1.6 var(--mono);
@@ -504,8 +520,9 @@
 
 /* ---------- Changes Table ---------- */
 .changes-wrap {
-  flex: 1;
-  overflow: auto;
+  flex: 1 0 auto;
+  overflow-x: auto;
+  overflow-y: visible;
   background: var(--bg);
 }
 
