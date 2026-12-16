@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>JSON Diff &amp; API Compare — JSON Parser</title>
-  <meta name="description" content="Compare two JSON payloads or live API responses side-by-side — handles escaped JSON, Python dicts, nested JSON strings, and JSONPath filtering.">
+  <title>Compare / Diff — JSON Parser</title>
+  <meta name="description" content="Compare the loaded JSON outputs from Page 1 and Page 2 side-by-side, unified, or as a list of differences.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%238b5cf6'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='monospace' font-weight='bold'>{}</text></svg>">
-  <link rel="stylesheet" href="css/style.css?v=20261216-4">
-  <link rel="stylesheet" href="css/diff.css?v=20261216-4">
+  <link rel="stylesheet" href="css/style.css?v=20261216-5">
+  <link rel="stylesheet" href="css/diff.css?v=20261216-5">
 </head>
 <body class="diff-page">
   <header class="topbar">
@@ -18,31 +18,24 @@
       <a class="mode-link active" href="diff.html">Compare / Diff</a>
     </nav>
     <div class="diff-top-actions">
-      <button id="runBothBtn" class="primary" title="Run / send both Side A and Side B (Ctrl + Enter)">Compare Both</button>
-      <button id="loadPagesBtn" title="Load Page 1 output into Side A and Page 2 output into Side B">Load Page 1 &amp; 2</button>
-      <button id="cloneABBtn" title="Copy Side A URL, method, params, headers, auth and body into Side B">Clone A → B</button>
-      <button id="swapABBtn" title="Swap Side A and Side B">Swap A ↔ B</button>
-      <button id="diffSampleBtn" title="Load a sample comparison">Sample</button>
-      <span class="spacer"></span>
-      <label class="check" title="Keep your inputs, requests and last results in this browser">
-        <input type="checkbox" id="rememberDiffToggle" checked> Remember
-      </label>
+      <button id="refreshPagesBtn" class="primary" title="Reload the latest outputs from Page 1 and Page 2">↻ Refresh from Page 1 &amp; 2</button>
+      <button id="swapABBtn" title="Swap Left (Page 1) and Right (Page 2)">Swap A ↔ B</button>
+      <button id="diffSampleBtn" title="Load a sample JSON comparison">Sample</button>
+      <button id="toggleInputsBtn" title="Show or hide the raw JSON editors for Side A and Side B">▼ Edit JSON</button>
     </div>
   </header>
 
   <main class="diff-workspace" id="diffWorkspace">
-    <!-- ============ UPPER: Side A & Side B inputs / API requests ============ -->
-    <section class="inputs-pane" id="inputsPane">
+    <!-- ============ Optional collapsible JSON editors (hidden by default) ============ -->
+    <section class="inputs-pane collapsed" id="inputsPane">
       <div class="side-pane" id="sideA" data-side="A"></div>
       <div class="splitter" id="vSplitter" title="Drag to resize Side A / Side B"></div>
       <div class="side-pane" id="sideB" data-side="B"></div>
     </section>
 
-    <div class="h-splitter" id="hSplitter" title="Drag to resize Inputs / Diff">
-      <button type="button" class="collapse-inputs-btn" id="toggleInputsBtn" title="Hide or show the input panels">▲ Hide inputs</button>
-    </div>
+    <div class="h-splitter hidden" id="hSplitter" title="Drag to resize JSON editors / Diff"></div>
 
-    <!-- ============ LOWER: Diff Result ============ -->
+    <!-- ============ Diff Result ============ -->
     <section class="diff-pane" id="diffPane">
       <div class="diff-meta">
         <div class="diff-summary" id="diffSummary">
@@ -78,8 +71,16 @@
 
       <div class="diff-viewport" id="diffViewport">
         <div class="sbs-header" id="sbsHeader">
-          <div class="sbs-col-head side-a-head"><span>Side A</span><span class="sbs-sub" id="sbsSubA"></span></div>
-          <div class="sbs-col-head side-b-head"><span>Side B</span><span class="sbs-sub" id="sbsSubB"></span></div>
+          <div class="sbs-col-head side-a-head">
+            <span id="headTitleA">Page 1</span>
+            <span class="pill" id="pillA">Ready</span>
+            <span class="sbs-sub" id="sbsSubA"></span>
+          </div>
+          <div class="sbs-col-head side-b-head">
+            <span id="headTitleB">Page 2</span>
+            <span class="pill" id="pillB">Ready</span>
+            <span class="sbs-sub" id="sbsSubB"></span>
+          </div>
         </div>
         <div class="diff-tree" id="diffTree"></div>
         <div class="changes-wrap hidden" id="changesWrap"></div>
@@ -90,136 +91,35 @@
   <footer class="footer">
     <span id="diffPathDisplay" class="path-display">Hover a row to see its JSONPath · click a key to copy it</span>
     <span class="spacer"></span>
-    <span class="kbd-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> run both</span>
     <a href="https://github.com/muhammedayman/json_parser" target="_blank" rel="noopener">GitHub</a>
   </footer>
 
-  <!-- ============ Reusable Side A / Side B Template ============ -->
+  <!-- ============ Lightweight JSON Editor Template ============ -->
   <template id="sideTemplate">
     <div class="side-head">
-      <span class="side-badge" data-el="badge">A</span>
+      <span class="side-badge" data-el="badge">1</span>
+      <span class="side-title" data-el="title">Page 1</span>
       <span class="pill" data-el="statusPill">Ready</span>
-      <span class="pill muted hidden" data-el="timePill"></span>
-      <span class="pill muted hidden" data-el="sizePill"></span>
       <span class="source" data-el="sourceLabel"></span>
       <span class="spacer"></span>
-      <button type="button" class="mini-btn" data-el="fromParserBtn" title="Import request &amp; output from the Parser page">From Parser</button>
+      <button type="button" class="mini-btn" data-saction="beautify">Beautify</button>
+      <button type="button" class="mini-btn" data-saction="file">Open file</button>
+      <button type="button" class="mini-btn" data-saction="clear">Clear</button>
+      <input type="file" data-el="fileInput" accept=".json,.txt,application/json,text/plain" hidden>
     </div>
-
-    <div class="request-bar side-req-bar">
-      <select data-el="method" title="HTTP method">
-        <option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option>
-        <option>DELETE</option><option>HEAD</option><option>OPTIONS</option>
-      </select>
-      <input data-el="url" type="text" spellcheck="false" autocomplete="off"
-             placeholder="API URL — leave empty to parse JSON input">
-      <button type="button" class="primary" data-el="sendBtn" title="Send API request or parse input">Parse</button>
+    <div class="editor">
+      <div class="gutter" data-el="gutter">1</div>
+      <textarea class="side-input" data-el="input" spellcheck="false" autocomplete="off" wrap="off"
+                placeholder="Loaded JSON from page (or paste / drop JSON here to compare)"></textarea>
     </div>
-
-    <nav class="tabs side-tabs">
-      <button type="button" class="tab active" data-stab="body">Body / Input</button>
-      <button type="button" class="tab" data-stab="params">Params <span class="badge" data-el="paramsCount">0</span></button>
-      <button type="button" class="tab" data-stab="headers">Headers <span class="badge" data-el="headersCount">0</span></button>
-      <button type="button" class="tab" data-stab="auth">Auth <span class="dot" data-el="authDot"></span></button>
-      <button type="button" class="tab" data-stab="output">Output</button>
-    </nav>
-
-    <div class="side-panel active" data-spanel="body">
-      <div class="toolbar compact-toolbar">
-        <button type="button" data-saction="beautify" title="Pretty-print the input">Beautify</button>
-        <button type="button" data-saction="minify" title="Compact the input">Minify</button>
-        <button type="button" data-saction="unescape" title="Remove escape slashes">Unescape \"</button>
-        <button type="button" data-saction="file" title="Open a .json file">Open file</button>
-        <button type="button" data-saction="clear" title="Clear input">Clear</button>
-        <input type="file" data-el="fileInput" accept=".json,.txt,application/json,text/plain" hidden>
-        <span class="spacer"></span>
-        <label class="check" title="Strings that contain JSON are expanded into objects">
-          <input type="checkbox" data-el="nestedToggle" checked> Nested JSON
-        </label>
-      </div>
-      <div class="editor">
-        <div class="gutter" data-el="gutter">1</div>
-        <textarea class="side-input" data-el="input" spellcheck="false" autocomplete="off" wrap="off"
-                  placeholder="Paste JSON, escaped JSON, Python dict, or request body (or drop a .json file here)"></textarea>
-      </div>
-      <div class="statusline" data-el="inputStatus"></div>
-    </div>
-
-    <div class="side-panel" data-spanel="params">
-      <div class="kv-head">
-        <span>Query parameters</span>
-        <span class="spacer"></span>
-        <button type="button" class="link-btn" data-sbulk="params">Bulk edit</button>
-      </div>
-      <div class="kv" data-el="paramsKv"></div>
-      <textarea class="bulk" data-el="paramsBulk" spellcheck="false" placeholder="name: value&#10;// disabled: value"></textarea>
-      <div class="kv-actions">
-        <button type="button" data-sadd="params">+ Add</button>
-        <button type="button" data-sclear="params">Delete all</button>
-      </div>
-      <div class="url-preview"><div class="label">URL preview</div><code data-el="urlPreview">—</code></div>
-    </div>
-
-    <div class="side-panel" data-spanel="headers">
-      <div class="kv-head">
-        <span>Request headers</span>
-        <span class="spacer"></span>
-        <button type="button" class="link-btn" data-sbulk="headers">Bulk edit</button>
-      </div>
-      <div class="kv" data-el="headersKv"></div>
-      <textarea class="bulk" data-el="headersBulk" spellcheck="false" placeholder="Content-Type: application/json&#10;Authorization: Bearer ..."></textarea>
-      <div class="kv-actions">
-        <button type="button" data-sadd="headers">+ Add</button>
-        <button type="button" data-sclear="headers">Delete all</button>
-      </div>
-      <p class="hint">If the body is JSON and no <code>Content-Type</code> is set, <code>application/json</code> is sent automatically.</p>
-    </div>
-
-    <div class="side-panel" data-spanel="auth">
-      <div class="form">
-        <label>Type
-          <select data-el="authType">
-            <option value="none">No auth</option>
-            <option value="bearer">Bearer token</option>
-            <option value="basic">Basic auth</option>
-          </select>
-        </label>
-        <div class="auth-fields" data-sauth="bearer">
-          <label>Token <input data-el="authToken" type="text" spellcheck="false" autocomplete="off" placeholder="eyJhbGciOi..."></label>
-        </div>
-        <div class="auth-fields" data-sauth="basic">
-          <label>Username <input data-el="authUser" type="text" spellcheck="false" autocomplete="off"></label>
-          <label>Password <input data-el="authPass" type="password" autocomplete="off"></label>
-        </div>
-      </div>
-    </div>
-
-    <div class="side-panel" data-spanel="output">
-      <div class="toolbar compact-toolbar">
-        <button type="button" data-soutput="json" class="active-mini">Parsed JSON</button>
-        <button type="button" data-soutput="headers">Response Headers <span class="badge" data-el="resHeadersCount">0</span></button>
-        <span class="spacer"></span>
-        <button type="button" data-saction="copyOutput">Copy output</button>
-      </div>
-      <pre class="raw side-output-pre" data-el="outputPre">No output yet.</pre>
-      <div class="headers-wrap hidden" data-el="resHeadersWrap">
-        <table class="res-headers" data-el="resHeadersTable"></table>
-      </div>
-    </div>
-
-    <div class="jsonpath-bar side-jp-bar">
-      <input data-el="jsonpath" type="text" spellcheck="false" autocomplete="off"
-             placeholder="Optional JSONPath filter before diff — e.g. $.data or $.items[*]">
-      <span class="jp-status" data-el="jpStatus"></span>
-      <button type="button" class="icon" data-el="jpClear" title="Clear JSONPath filter">✕</button>
-    </div>
+    <div class="statusline" data-el="inputStatus"></div>
   </template>
 
   <div id="toast" class="toast"></div>
 
-  <script src="js/parser.js?v=20261216-4"></script>
-  <script src="js/jsonpath.js?v=20261216-4"></script>
-  <script src="js/diff-engine.js?v=20261216-4"></script>
-  <script src="js/diff-app.js?v=20261216-4"></script>
+  <script src="js/parser.js?v=20261216-5"></script>
+  <script src="js/jsonpath.js?v=20261216-5"></script>
+  <script src="js/diff-engine.js?v=20261216-5"></script>
+  <script src="js/diff-app.js?v=20261216-5"></script>
 </body>
 </html>

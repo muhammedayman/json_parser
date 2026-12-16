@@ -38,14 +38,13 @@
 }
 
 .inputs-pane.collapsed {
-  height: auto !important;
-  min-height: 0;
+  display: none;
 }
 
-.inputs-pane.collapsed .side-tabs,
-.inputs-pane.collapsed .side-panel,
-.inputs-pane.collapsed .side-jp-bar {
-  display: none !important;
+.side-title {
+  font-weight: 700;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .side-pane {
